@@ -16,3 +16,6 @@ fincakg = "fincakg.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+fincakg = ["static/*"]

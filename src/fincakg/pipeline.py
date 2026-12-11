@@ -52,6 +52,7 @@ class RunLog:
     pairs_plain: int = 0
     pairs_onto: int = 0
     spans: list[CausalSpans] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)  # one entry per kept sentence
 
 
 @dataclass
@@ -75,9 +76,12 @@ class Pipeline:
             onto.docs.add(doc_id)
             for sent in split_sentences(text):
                 log.sentences += 1
+                entry = {"doc": doc_id, "sentence": sent, "causal": False}
+                log.trace.append(entry)
                 if not self.classifier.is_causal(sent):  # Step 1
                     continue
                 log.causal_sentences += 1
+                entry["causal"] = True
                 spans = self.span_identifier.identify(sent)  # Step 2
                 if spans is None:
                     continue
@@ -96,12 +100,24 @@ class Pipeline:
                 for m in ln_c + ln_e:
                     onto.add_node(m.entity, m.kind)
 
-                for c, e in bond(kw_c, kw_e):  # Step 4, ordinary
+                pairs_plain = bond(kw_c, kw_e)  # Step 4, ordinary
+                pairs_onto = bond(kw_c + ln_c, kw_e + ln_e)  # Step 4, with ontology
+                for c, e in pairs_plain:
                     plain.add_causal(c, e, sent)
-                    log.pairs_plain += 1
-                for c, e in bond(kw_c + ln_c, kw_e + ln_e):  # Step 4, with ontology
+                for c, e in pairs_onto:
                     onto.add_causal(c, e, sent)
-                    log.pairs_onto += 1
+                log.pairs_plain += len(pairs_plain)
+                log.pairs_onto += len(pairs_onto)
+                entry.update(
+                    cause=spans.cause,
+                    effect=spans.effect,
+                    tokens=spans.tokens,
+                    tags=spans.tags,
+                    keywords={"cause": [vars(m) for m in kw_c], "effect": [vars(m) for m in kw_e]},
+                    linked={"cause": [vars(m) for m in ln_c], "effect": [vars(m) for m in ln_e]},
+                    pairs_plain=pairs_plain,
+                    pairs_onto=pairs_onto,
+                )
         onto.attach_taxonomy(self.resources.ontology)  # Step 5 (T-Box / A-Box)
         return plain, onto, log
 

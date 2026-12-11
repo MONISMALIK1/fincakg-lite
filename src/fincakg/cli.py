@@ -97,6 +97,12 @@ def cmd_eval(args) -> None:
         print("  " + scores[k].row(k))
 
 
+def cmd_ui(args) -> None:
+    from .server import serve
+
+    serve(Path(args.data), Path(args.ontology) if args.ontology else None, args.host, args.port, not args.no_browser)
+
+
 def cmd_ontology(args) -> None:
     onto = Ontology.load(Path(args.path))
     print(f"concepts={len(onto.concepts)} instances={len(onto.instances)} "
@@ -129,6 +135,14 @@ def main(argv: list[str] | None = None) -> None:
     v = sub.add_parser("eval", help="score Steps 1-2 against a labelled JSONL file")
     v.add_argument("--gold", default=str(DEFAULT_DATA / "gold_spans.jsonl"))
     v.set_defaults(func=cmd_eval)
+
+    u = sub.add_parser("ui", help="open the local web interface")
+    u.add_argument("--data", default=str(DEFAULT_DATA))
+    u.add_argument("--ontology")
+    u.add_argument("--host", default="127.0.0.1")
+    u.add_argument("--port", type=int, default=8077)
+    u.add_argument("--no-browser", action="store_true")
+    u.set_defaults(func=cmd_ui)
 
     o = sub.add_parser("ontology", help="load an ontology file and print its size")
     o.add_argument("path")

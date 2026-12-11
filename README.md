@@ -28,8 +28,35 @@ pip install -e .
 fincakg build --out out          # Steps 1-5, writes JSON + Turtle, prints comparison
 fincakg explore "Bad debt" --evidence
 fincakg eval                     # Step 1 / Step 2 scores against data/gold_spans.jsonl
+fincakg ui                       # web interface at http://127.0.0.1:8077
 python -m unittest discover -s tests
 ```
+
+## Web interface
+
+```bash
+fincakg ui        # opens http://127.0.0.1:8077
+```
+
+A local, dependency-free UI (no build step, no CDN):
+
+| Tab | What it shows |
+| --- | --- |
+| **Overview** | per-step counts, the plain-vs-ontology comparison table, and why the ontology adds edges |
+| **Graph** | interactive force-directed graph; switch FinCaKG / FinCaKG-Onto, toggle taxonomy edges, search, click a node for its causes, effects and evidence |
+| **Explore** | the paper's §6.2 query: causes and effects of an anchor term, plus ontology-inferred hypotheses shown separately from facts |
+| **Pipeline trace** | every sentence through Steps 1–4: BIO-tagged cause/effect tokens, keywords (Step 3), FIBO links (Step 3*), and the pairs gained only through the ontology |
+| **Evaluation** | Step 1–2 scores and gold-vs-predicted examples |
+
+Edit the sample reports, paste your own, or upload `.txt` files, then rebuild.
+Deep links work: `/#graph`, `/#explore`, `/#trace`, `/#eval`.
+
+![Overview](docs/screenshots/overview.png)
+![Graph](docs/screenshots/graph.png)
+![Explore](docs/screenshots/explore.png)
+![Pipeline trace](docs/screenshots/trace.png)
+
+## Command line
 
 Output on the bundled sample (3 fictional reports, 26 sentences):
 

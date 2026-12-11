@@ -1,0 +1,302 @@
+/* fincakg-lite UI. All user and model text is inserted with textContent. */
+"use strict";
+
+const $ = sel => document.querySelector(sel);
+const state = { docs: {}, current: null, result: null, graph: "onto", traceFilter: "causal", evalLoaded: false };
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+const pct = x => (x * 100).toFixed(x < 0.1 ? 2 : 1) + "%";
+const pill = (text, cls) => h("span", { class: `pill ${cls}` }, text);
+const kindPill = t => pill(t.replace("_concept", "").replace("_instance", " instance"), t);
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+/* ------------------------------------------------------------ documents */
+function saveCurrent() {
+  if (state.current == null) return;
+  const name = $("#docName").value.trim() || state.current;
+  const text = $("#docText").value;
+  if (name !== state.current) delete state.docs[state.current];
+  state.docs[name] = text; state.current = name;
+}
+function renderDocs() {
+  const list = $("#docList"); list.replaceChildren();
+  for (const name of Object.keys(state.docs)) {
+    list.append(h("button", { class: "doc-chip" + (name === state.current ? " active" : ""), title: name,
+      onclick: () => { saveCurrent(); state.current = name; renderDocs(); } }, name));
+  }
+  $("#docName").value = state.current || "";
+  $("#docText").value = state.current ? state.docs[state.current] : "";
+}
+async function loadSample() {
+  const { docs } = await api("/api/sample");
+  state.docs = docs; state.current = Object.keys(docs)[0] || null; renderDocs();
+}
+
+/* ------------------------------------------------------------ build */
+async function build() {
+  saveCurrent();
+  const docs = Object.fromEntries(Object.entries(state.docs).filter(([, t]) => t.trim()));
+  if (!Object.keys(docs).length) return toast("Add some report text first.");
+  const btn = $("#buildBtn"); btn.disabled = true; btn.textContent = "Building…";
+  try {
+    state.result = await api("/api/build", { docs });
+    state.builtDocs = docs;
+    renderOverview(); renderGraph(); renderTrace(); fillNodeOptions();
+    toast(`Built: ${state.result.onto.stats.nodes} nodes, ${state.result.onto.stats.relations} causal relations (Onto)`);
+  } catch (e) { toast("Build failed: " + e.message); }
+  finally { btn.disabled = false; btn.textContent = "Build knowledge graphs"; }
+}
+
+/* ------------------------------------------------------------ overview */
+function renderOverview() {
+  const { log, plain, onto } = state.result, a = plain.stats, b = onto.stats;
+  const steps = [
+    ["Step 1", log.causal_sentences, `causal of ${log.sentences} sentences`],
+    ["Step 2", log.span_pairs, "cause / effect span pairs"],
+    ["Step 3", log.keyword_mentions, "vocabulary keyword mentions"],
+    ["Step 3*", log.linked_mentions, "FIBO entity links", true],
+    ["Step 4", `${log.pairs_plain} → ${log.pairs_onto}`, "causal pairs: plain → onto"],
+    ["Step 5", b.taxonomic_edges, "taxonomy edges attached", true],
+  ];
+  const gainRel = a.relations ? ((b.relations / a.relations - 1) * 100).toFixed(0) : "∞";
+  const rows = [["Documents", "docs"], ["Nodes", "nodes"], ["Causal relations", "relations"], ["Unique edges", "unique_edges"],
+    ["Density", "density", pct], ["Avg degree", "avg_degree", x => x.toFixed(2)], ["Taxonomic edges", "taxonomic_edges"]];
+  const max = k => Math.max(a[k], b[k]) || 1;
+  $("#view-overview").replaceChildren(
+    h("div", { class: "card" },
+      h("p", { class: "finding" },
+        "From the same text, adding the ontology raised causal relations from ", h("b", {}, a.relations), " to ", h("b", {}, b.relations),
+        ` (+${gainRel}%) and nodes from ${a.nodes} to ${b.nodes}. `,
+        "The paper reports the same direction at scale: 11,633 → 32,994 relations over 5,093 10-K reports.")),
+    h("div", { class: "card" }, h("h3", {}, "Pipeline"),
+      h("p", { class: "sub" }, "Green steps exist only in the FinCaKG-Onto path (Figure 1 of the paper)."),
+      h("div", { class: "flow" }, steps.map(([k, n, d, o]) =>
+        h("div", { class: "step" + (o ? " onto" : "") }, h("div", { class: "k" }, k), h("div", { class: "n" }, n), h("div", { class: "d" }, d))))),
+    h("div", { class: "grid2", style: "margin-top:16px" },
+      h("div", { class: "card" }, h("h3", {}, "Graph statistics (paper Table 5)"),
+        h("p", { class: "sub" }, "Density = unique edges / N(N−1); degree = 2·unique edges / N. The paper does not state its definitions."),
+        h("table", { class: "cmp" },
+          h("tr", {}, h("th", {}, ""), h("th", {}, "FinCaKG"), h("th", {}, "FinCaKG-Onto")),
+          rows.map(([label, k, f = x => x]) => h("tr", {}, h("td", {}, label),
+            h("td", {}, f(a[k]), h("div", { class: "bar", style: `width:${(a[k] / max(k)) * 100}%;margin-left:auto` })),
+            h("td", {}, f(b[k]), h("div", { class: "bar onto", style: `width:${(b[k] / max(k)) * 100}%;margin-left:auto` })))))),
+      h("div", { class: "card" }, h("h3", {}, "Why the ontology adds edges"),
+        h("p", {}, "Step 3 only finds terms from the keyword vocabulary. Step 3* is a second, independent detector that links mentions such as ",
+          h("i", {}, "“OTC derivative”"), " to FIBO concepts (", h("i", {}, "Derivative (finance)"), "). Cause spans with no vocabulary keyword still produce edges."),
+        h("p", {}, "Then the taxonomy (", h("code", {}, "rdfs:subClassOf"), ", ", h("code", {}, "rdf:type"),
+          ") lets you propose new causes: if a class causes X, its subclasses ", h("i", {}, "might"), " too. See the Explore tab."),
+        h("div", { class: "legend", style: "margin-top:12px" }, legendItems())))
+  );
+}
+function legendItems() {
+  return [
+    h("span", {}, h("i", { style: "background:var(--investo)" }), "Investo concept (Step 3)"),
+    h("span", {}, h("i", { style: "background:var(--fibo)" }), "FIBO concept (Step 3*)"),
+    h("span", {}, h("i", { style: "background:var(--inst)" }), "FIBO instance"),
+    h("span", {}, h("i", { class: "line", style: "border-color:var(--cause)" }), "cause"),
+    h("span", {}, h("i", { class: "dash", style: "border-color:var(--fibo)" }), "subClassOf / type"),
+  ];
+}
+
+/* ------------------------------------------------------------ graph */
+let kg;
+function renderGraph() {
+  if (!state.result) return;
+  const g = state.result[state.graph];
+  kg.setData(g.nodes, g.edges, g.taxonomy);
+  document.querySelectorAll("#graphSeg button").forEach(b => b.classList.toggle("active", b.dataset.g === state.graph));
+  showNode(null);
+}
+function showNode(id) {
+  const panel = $("#nodePanel");
+  if (!id || !state.result) {
+    const s = state.result ? state.result[state.graph].stats : null;
+    panel.replaceChildren(h("h3", {}, state.result ? state.result[state.graph].name : "Graph"),
+      h("p", { class: "sub" }, "Click a node to inspect it. Drag nodes to move them. Scroll to zoom, drag the background to pan."),
+      s ? h("p", {}, `${s.nodes} causal nodes · ${s.unique_edges} edges · ${s.taxonomic_edges} taxonomy edges`) : null,
+      h("div", { class: "legend" }, legendItems()));
+    return;
+  }
+  const g = state.result[state.graph];
+  const node = g.nodes.find(n => n.id === id) || { types: [] };
+  const causes = g.edges.filter(e => e.target === id).sort((x, y) => y.weight - x.weight);
+  const effects = g.edges.filter(e => e.source === id).sort((x, y) => y.weight - x.weight);
+  const tax = g.taxonomy.filter(t => t.source === id || t.target === id);
+  const list = (edges, key) => edges.length ? h("ul", { class: "rank" }, edges.map(e => h("li", {},
+    h("div", { class: "row" }, h("span", { class: "lbl", onclick: () => kg.select(e[key]) }, e[key]), h("span", { class: "w" }, "×" + e.weight)),
+    h("details", {}, h("summary", {}, "evidence"), h("div", { class: "ev" }, e.evidence.map(s => h("p", {}, s))))))) : h("p", { class: "sub" }, "none");
+  panel.replaceChildren(
+    h("h3", {}, id), h("div", { class: "types" }, node.types.map(kindPill)),
+    h("button", { class: "btn small", onclick: () => exploreAnchor(id) }, "Open in Explore →"),
+    h("h4", {}, `Causes (${causes.length})`), list(causes, "source"),
+    h("h4", {}, `Effects (${effects.length})`), list(effects, "target"),
+    tax.length ? [h("h4", {}, "Taxonomy"), h("ul", { class: "rank" }, tax.map(t => h("li", {}, `${t.source} — ${t.rel} → ${t.target}`)))] : null);
+}
+
+/* ------------------------------------------------------------ explore */
+function fillNodeOptions() {
+  const dl = $("#nodeOptions"); dl.replaceChildren();
+  const ids = new Set([...state.result.onto.nodes, ...state.result.plain.nodes].map(n => n.id));
+  [...ids].sort().forEach(id => dl.append(h("option", { value: id })));
+  if (!$("#anchorInput").value && ids.has("Bad debt")) $("#anchorInput").value = "Bad debt";
+}
+function exploreAnchor(id) { $("#anchorInput").value = id; switchView("explore"); runExplore(); }
+async function runExplore() {
+  if (!state.builtDocs) return toast("Build the graphs first.");
+  const anchor = $("#anchorInput").value.trim();
+  if (!anchor) return;
+  const graph = $("#exploreGraph").value, depth = +$("#exploreDepth").value;
+  let r;
+  try { r = await api("/api/explore", { docs: state.builtDocs, anchor, graph, depth }); }
+  catch (e) { return toast(e.message); }
+  const maxW = Math.max(1, ...r.direct_causes.map(c => c[1]), ...r.effects.map(c => c[1]));
+  const rank = (items, evid) => items.length ? h("ul", { class: "rank" }, items.map(([lbl, w]) => h("li", {},
+    h("div", { class: "row" }, h("span", { class: "lbl", onclick: () => exploreAnchor(lbl) }, lbl), h("span", { class: "w" }, "×" + w)),
+    h("div", { class: "wbar", style: `width:${(w / maxW) * 100}%` }),
+    h("details", {}, h("summary", {}, "evidence"), h("div", { class: "ev" }, (evid[lbl] || []).map(s => h("p", {}, s))))))) : h("p", { class: "sub" }, "none found");
+  const out = $("#exploreOut");
+  out.replaceChildren(
+    h("div", { class: "ego" },
+      h("div", { class: "card" }, h("h3", {}, `Causes (${r.direct_causes.length})`), rank(r.direct_causes, r.evidence)),
+      h("div", { class: "card anchor-card" }, h("div", { class: "sub" }, graph === "onto" ? "FinCaKG-Onto" : "FinCaKG"),
+        h("h2", {}, r.anchor), h("div", {}, r.types.map(kindPill)),
+        !r.types.length ? h("p", { class: "sub", style: "margin-top:10px" }, "Not a node in this graph. Names match exactly.") : null),
+      h("div", { class: "card" }, h("h3", {}, `Effects (${r.effects.length})`), rank(r.effects, r.effect_evidence))),
+    h("div", { class: "card", style: "margin-top:16px" },
+      h("h3", {}, `Ontology-inferred hypotheses (${r.inferred_causes.length})`),
+      h("div", { class: "callout" }, "These causes are not stated in any sentence. They are proposed because they are subclasses or instances of a stated cause (paper §6.2). Treat them as candidates to verify, not facts."),
+      graph === "plain" ? h("p", { class: "sub" }, "The plain FinCaKG has no taxonomy, so it cannot infer anything. Switch to FinCaKG-Onto.") :
+        r.inferred_causes.length ? r.inferred_causes.map(x => h("div", { class: "hypo" },
+          h("span", { class: "cand", onclick: () => exploreAnchor(x.candidate) }, x.candidate),
+          h("span", { class: "arrow" }, x.levels > 1 ? `subClassOf×${x.levels} →` : "subClassOf/type →"),
+          h("span", {}, x.via), h("span", { class: "arrow" }, "cause →"), h("b", {}, r.anchor))) :
+        h("p", { class: "sub" }, "No cause of this anchor is a FIBO class with subclasses.")));
+}
+
+/* ------------------------------------------------------------ trace */
+function renderTrace() {
+  if (!state.result) return;
+  const f = state.traceFilter;
+  const isGain = t => t.pairs_onto && t.pairs_onto.length > (t.pairs_plain || []).length;
+  const items = state.result.trace.filter(t => f === "all" || (f === "causal" && t.causal) || (f === "gain" && isGain(t)));
+  $("#traceCount").textContent = `${items.length} of ${state.result.trace.length} sentences`;
+  const out = $("#traceOut"); out.replaceChildren();
+  if (!items.length) return out.append(h("div", { class: "empty" }, "No sentences match this filter."));
+  for (const t of items) {
+    const card = h("div", { class: "sent" + (isGain(t) ? " gain" : "") },
+      h("div", { class: "meta" }, h("span", {}, t.doc), pill(t.causal ? "Step 1: causal" : "Step 1: not causal", t.causal ? "yes" : "no"),
+        isGain(t) ? pill("edges gained by ontology", "gain") : null));
+    if (!t.tokens) { card.append(h("div", {}, t.sentence)); out.append(card); continue; }
+    card.append(h("div", { class: "toks" }, t.tokens.map((tok, i) => {
+      const tag = t.tags[i]; const span = tag === "O" ? "" : tag.slice(2);
+      return [h("span", { class: `tok ${span} ${tag.startsWith("B-") ? "B" : ""}` }, tok, tag.startsWith("B-") ? h("sup", {}, tag) : null), " "];
+    })));
+    const ments = (arr) => arr.length ? arr.map(m => pill(m.entity, m.kind)) : h("span", { class: "sub", style: "margin:0" }, "none");
+    const plainSet = new Set((t.pairs_plain || []).map(p => p.join("→")));
+    const pairs = (arr, markGain) => arr.length ? arr.map(([c, e]) => h("span", { class: "pair" + (markGain && !plainSet.has(c + "→" + e) ? " gain" : "") }, `${c} → ${e}`))
+      : h("span", { class: "sub", style: "margin:0" }, "none");
+    card.append(h("div", { class: "stepgrid" },
+      h("div", { class: "k" }, "Step 3"), h("div", { class: "v" }, "cause: ", ments(t.keywords.cause), " effect: ", ments(t.keywords.effect)),
+      h("div", { class: "k" }, "Step 3*"), h("div", { class: "v" }, "cause: ", ments(t.linked.cause), " effect: ", ments(t.linked.effect)),
+      h("div", { class: "k" }, "Step 4 plain"), h("div", { class: "v" }, pairs(t.pairs_plain, false)),
+      h("div", { class: "k" }, "Step 4 onto"), h("div", { class: "v" }, pairs(t.pairs_onto, true))));
+    out.append(card);
+  }
+}
+
+/* ------------------------------------------------------------ eval */
+async function renderEval() {
+  if (state.evalLoaded) return;
+  const view = $("#view-eval");
+  let r;
+  try { r = await api("/api/eval"); } catch (e) { view.replaceChildren(h("div", { class: "empty" }, e.message)); return; }
+  state.evalLoaded = true;
+  const names = { step1: "Step 1: causal sentence", CAUSE: "Step 2: CAUSE span", EFFECT: "Step 2: EFFECT span", span_micro: "Step 2: micro average" };
+  const same = (a, b) => (a || "").trim() === (b || "").trim();
+  view.replaceChildren(
+    h("div", { class: "card" }, h("h3", {}, "Scores on data/gold_spans.jsonl"),
+      h("p", { class: "sub" }, "Same metrics as the paper: binary P/R/F1 (Table 3), strict span matching like seqeval (Figure 2). These are rule-based baselines; the paper uses BERT and ilab-FinCau."),
+      h("table", { class: "scores" }, h("tr", {}, ["", "Precision", "Recall", "F1", "TP", "FP", "FN"].map(x => h("th", {}, x))),
+        Object.entries(r.scores).map(([k, s]) => h("tr", {}, h("td", {}, names[k] || k), h("td", {}, pct(s.precision)), h("td", {}, pct(s.recall)),
+          h("td", {}, h("b", {}, pct(s.f1))), h("td", {}, s.tp), h("td", {}, s.fp), h("td", {}, s.fn))))),
+    h("div", { class: "card" }, h("h3", {}, "Examples: gold vs predicted"),
+      r.examples.map(ex => {
+        const s1ok = ex.pred_causal === ex.causal;
+        return h("div", { class: "ex" },
+          h("div", { class: "q" }, ex.sentence),
+          h("div", { class: "cmp" },
+            h("span", { class: "h" }, ""), h("span", { class: "h" }, "GOLD"), h("span", { class: "h" }, "PREDICTED"),
+            h("span", { class: "h" }, "causal"), h("span", {}, String(ex.causal)), h("span", { class: s1ok ? "ok" : "bad" }, String(ex.pred_causal)),
+            ex.causal ? [h("span", { class: "h" }, "cause"), h("span", {}, ex.cause), h("span", { class: same(ex.cause, ex.pred_cause) ? "ok" : "bad" }, ex.pred_cause ?? "–"),
+              h("span", { class: "h" }, "effect"), h("span", {}, ex.effect), h("span", { class: same(ex.effect, ex.pred_effect) ? "ok" : "bad" }, ex.pred_effect ?? "–")] : null),
+          ex.note ? h("div", { class: "note" }, ex.note) : null);
+      })));
+}
+
+/* ------------------------------------------------------------ wiring */
+function switchView(name) {
+  document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
+  if (name === "graph" && state.result) kg.onShow();
+  if (name === "eval") renderEval();
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  kg = new KGraph($("#graph"), { onSelect: showNode });
+  document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("click", () => switchView(b.dataset.view)));
+  document.querySelectorAll("#graphSeg button").forEach(b => b.addEventListener("click", () => { state.graph = b.dataset.g; renderGraph(); }));
+  document.querySelectorAll("#traceSeg button").forEach(b => b.addEventListener("click", () => {
+    state.traceFilter = b.dataset.f;
+    document.querySelectorAll("#traceSeg button").forEach(x => x.classList.toggle("active", x === b));
+    renderTrace();
+  }));
+  $("#showTax").addEventListener("change", e => kg.setShowTax(e.target.checked));
+  $("#graphSearch").addEventListener("input", e => kg.applyFilters(e.target.value));
+  $("#fitBtn").addEventListener("click", () => kg.relayout());
+  $("#zoomFitBtn").addEventListener("click", () => kg.fit());
+  $("#buildBtn").addEventListener("click", build);
+  $("#exploreBtn").addEventListener("click", runExplore);
+  $("#anchorInput").addEventListener("keydown", e => { if (e.key === "Enter") runExplore(); });
+  $("#resetBtn").addEventListener("click", async () => { await loadSample(); toast("Sample reports restored."); });
+  $("#addDoc").addEventListener("click", () => {
+    saveCurrent(); let i = 1; while (state.docs[`report_${i}.txt`] != null) i++;
+    state.current = `report_${i}.txt`; state.docs[state.current] = ""; renderDocs(); $("#docText").focus();
+  });
+  $("#delDoc").addEventListener("click", () => {
+    if (state.current == null) return;
+    delete state.docs[state.current]; state.current = Object.keys(state.docs)[0] || null; renderDocs();
+  });
+  $("#uploadBtn").addEventListener("click", () => $("#fileInput").click());
+  $("#fileInput").addEventListener("change", async e => {
+    saveCurrent();
+    for (const f of e.target.files) state.docs[f.name] = await f.text();
+    if (e.target.files.length) state.current = e.target.files[0].name;
+    e.target.value = ""; renderDocs();
+  });
+  $("#docText").addEventListener("blur", saveCurrent);
+  $("#docName").addEventListener("change", () => { saveCurrent(); renderDocs(); });
+  try { await loadSample(); await build(); } catch (e) { toast("Could not load sample: " + e.message); }
+  const tab = location.hash.slice(1);
+  if (["graph", "explore", "trace", "eval"].includes(tab)) { switchView(tab); if (tab === "explore") runExplore(); }
+});

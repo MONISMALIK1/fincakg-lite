@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>fincakg-lite: financial causality knowledge graphs</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>fincakg-lite <span>· FinCaKG vs FinCaKG-Onto</span></h1>
+  <div class="cite">Re-implementation of Xu &amp; Ichise, <i>Comparing Foundations: Financial Causal Knowledge Graphs with and without Ontology</i>, JSAI 2024 ·
+    <a href="https://doi.org/10.11517/pjsai.JSAI2024.0_2Q5IS102" target="_blank" rel="noopener">paper</a></div>
+</header>
+
+<div class="app">
+  <aside>
+    <div class="side-head">
+      <h2>Input reports</h2>
+      <p>Financial text (10-K style). Both graphs are built from the same text, as in the paper.</p>
+    </div>
+    <div class="doc-list" id="docList"></div>
+    <input class="doc-name" id="docName" aria-label="Document name" placeholder="document name">
+    <textarea id="docText" spellcheck="false" aria-label="Document text"></textarea>
+    <div class="side-actions">
+      <button class="btn small" id="addDoc">+ New document</button>
+      <button class="btn small" id="delDoc">Remove</button>
+      <button class="btn small" id="uploadBtn">Upload .txt</button>
+      <button class="btn small" id="resetBtn">Reset to sample</button>
+      <input type="file" id="fileInput" accept=".txt,.md,text/plain" multiple hidden>
+      <button class="btn primary" id="buildBtn">Build knowledge graphs</button>
+    </div>
+    <div class="hint">Sentences shorter than 70 characters are skipped (paper, §4.1).</div>
+  </aside>
+
+  <main>
+    <nav class="tabs" role="tablist">
+      <button data-view="overview" class="active">Overview</button>
+      <button data-view="graph">Graph</button>
+      <button data-view="explore">Explore</button>
+      <button data-view="trace">Pipeline trace</button>
+      <button data-view="eval">Evaluation</button>
+    </nav>
+
+    <section class="view active" id="view-overview"><div class="empty">Build the graphs to see results.</div></section>
+
+    <section class="view" id="view-graph">
+      <div class="graph-wrap">
+        <div class="graph-toolbar">
+          <div class="seg" id="graphSeg"><button data-g="plain">FinCaKG</button><button data-g="onto" class="active">FinCaKG-Onto</button></div>
+          <label><input type="checkbox" id="showTax" checked> taxonomy edges</label>
+          <input type="search" id="graphSearch" placeholder="Find a node…">
+          <button class="btn small" id="fitBtn">Re-layout</button>
+          <button class="btn small" id="zoomFitBtn">Fit</button>
+        </div>
+        <svg id="graph" aria-label="Knowledge graph"></svg>
+      </div>
+      <div class="card node-panel" id="nodePanel">
+        <h3>Graph</h3>
+        <p class="sub">Click a node to inspect it. Drag nodes to move them. Scroll to zoom, drag the background to pan.</p>
+        <div class="legend" id="graphLegend"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-explore">
+      <div class="explore-bar">
+        <input id="anchorInput" list="nodeOptions" placeholder="Anchor term, e.g. Bad debt" aria-label="Anchor term">
+        <datalist id="nodeOptions"></datalist>
+        <select id="exploreGraph" aria-label="Graph"><option value="onto">FinCaKG-Onto</option><option value="plain">FinCaKG</option></select>
+        <select id="exploreDepth" aria-label="Taxonomy depth"><option value="1">subclass depth 1</option><option value="2">depth 2</option><option value="3">depth 3</option></select>
+        <button class="btn primary" id="exploreBtn" style="padding:9px 18px">Explore</button>
+      </div>
+      <div id="exploreOut"><div class="empty">Query one node and see its causes, its effects and ontology-inferred hypotheses (paper §6.2).</div></div>
+    </section>
+
+    <section class="view" id="view-trace">
+      <div class="trace-filters">
+        <div class="seg" id="traceSeg">
+          <button data-f="all">All sentences</button>
+          <button data-f="causal" class="active">Causal</button>
+          <button data-f="gain">Gained by ontology</button>
+        </div>
+        <span class="count" id="traceCount"></span>
+      </div>
+      <div id="traceOut"><div class="empty">Build the graphs to trace every sentence through Steps 1–4.</div></div>
+    </section>
+
+    <section class="view" id="view-eval"><div class="empty">Loading…</div></section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/static/graph.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
