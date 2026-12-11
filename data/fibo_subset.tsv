@@ -1,0 +1,43 @@
+# R4 stand-in: a small hand-written taxonomy in the style of FIBO.
+# Rows (tab separated):
+#   class     <concept>
+#   subclass  <child concept>   <parent concept>    -> rdfs:subClassOf
+#   instance  <instance>        <concept>           -> rdf:type
+# This is NOT the FIBO release. Labels follow FIBO / Wikidata naming so the
+# demo resembles the paper's example ("Derivative (finance)"). For real runs
+# pass FIBO's RDF/XML files with --ontology.
+class	Financial instrument
+subclass	Derivative (finance)	Financial instrument
+subclass	Forward contract	Derivative (finance)
+subclass	Futures contract	Derivative (finance)
+subclass	Option (finance)	Derivative (finance)
+subclass	Swap (finance)	Derivative (finance)
+subclass	Currency swap	Swap (finance)
+subclass	Interest rate swap	Swap (finance)
+subclass	Credit default swap	Swap (finance)
+subclass	Entitlement	Derivative (finance)
+subclass	Debt instrument	Financial instrument
+subclass	Bond	Debt instrument
+subclass	Loan	Debt instrument
+subclass	Commercial paper	Debt instrument
+subclass	Equity instrument	Financial instrument
+subclass	Common stock	Equity instrument
+subclass	Preferred stock	Equity instrument
+class	Commodity
+subclass	Energy commodity	Commodity
+subclass	Crude oil	Energy commodity
+subclass	Natural gas	Energy commodity
+subclass	Jet fuel	Energy commodity
+subclass	Agricultural commodity	Commodity
+subclass	Metal commodity	Commodity
+class	Currency
+instance	United States dollar	Currency
+instance	Euro	Currency
+instance	Japanese yen	Currency
+instance	Pound sterling	Currency
+class	Interest rate benchmark
+instance	Secured Overnight Financing Rate	Interest rate benchmark
+instance	LIBOR	Interest rate benchmark
+class	Contract
+subclass	Lease agreement	Contract
+subclass	Credit agreement	Contract

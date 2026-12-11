@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fincakg-lite"
+version = "0.1.0"
+description = "A small, readable re-implementation of the FinCaKG / FinCaKG-Onto framework (Xu & Ichise, JSAI 2024)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+fincakg = "fincakg.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

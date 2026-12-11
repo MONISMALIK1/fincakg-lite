@@ -1,0 +1,58 @@
+# R3 stand-in: financial keywords, one per line.
+# The paper uses the 6,259 noun phrases of the Investopedia financial term
+# dictionary. This hand-picked list of common financial terms is only for the
+# demo. Replace it with your own term list for real runs.
+Bad debt
+Provision
+Revenue
+Net income
+Net sales
+Operating income
+Operating expenses
+Interest expense
+Interest income
+Interest rate
+Gross margin
+Operating margin
+Inventory
+Cash flow
+Goodwill
+Impairment
+Depreciation
+Amortization
+Foreign exchange
+Exchange rate
+Inflation
+Credit risk
+Liquidity
+Working capital
+Cost of goods sold
+Supply chain
+Tax rate
+Income tax
+Dividend
+Share repurchase
+Capital expenditure
+Debt
+Default
+Write-off
+Restructuring
+Pension
+Lease
+Demand
+Hedging
+Fair value
+Unrealized loss
+Earnings per share
+Recession
+Market share
+Commodity price
+Fuel cost
+Labor cost
+Selling, general and administrative expenses
+Accounts receivable
+Customer acquisition cost
+Subscription revenue
+Deferred revenue
+Credit loss
+Volatility

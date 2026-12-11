@@ -1,0 +1,38 @@
+# R5 stand-in: surface form <TAB> canonical label.
+# In the paper, Wikidata (through GENRE / mGENRE and its title/redirect tables)
+# maps inflections and synonyms of a mention to one entity. This table does
+# the same job for the demo. Plurals are handled automatically by text.normalize.
+derivative	Derivative (finance)
+derivative instrument	Derivative (finance)
+OTC derivative	Derivative (finance)
+forward	Forward contract
+foreign currency forward	Forward contract
+future	Futures contract
+option	Option (finance)
+swap	Swap (finance)
+cross-currency swap	Currency swap
+oil	Crude oil
+crude	Crude oil
+gas price	Natural gas
+fuel	Jet fuel
+aircraft fuel	Jet fuel
+dollar	United States dollar
+U.S. dollar	United States dollar
+US dollar	United States dollar
+yen	Japanese yen
+sterling	Pound sterling
+SOFR	Secured Overnight Financing Rate
+FX	Foreign exchange
+foreign currency	Foreign exchange
+currency exchange rate	Exchange rate
+doubtful account	Bad debt
+uncollectible account	Bad debt
+allowance for credit loss	Credit loss
+SG&A	Selling, general and administrative expenses
+capex	Capital expenditure
+buyback	Share repurchase
+EPS	Earnings per share
+receivable	Accounts receivable
+borrowing	Debt
+notes payable	Debt
+revolving credit facility	Credit agreement

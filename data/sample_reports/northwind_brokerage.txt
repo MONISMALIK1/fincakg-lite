@@ -1,0 +1,10 @@
+Northwind Brokerage Inc. (fictional) - Management's Discussion and Analysis, excerpt.
+
+The increase in provision for bad debts during fiscal 2019 primarily related to $2.7 million of client OTC derivative account deficits in the Commercial segment, and $1.4 million in the Institutional segment, partially offset by client recoveries in the Commercial segment.
+Bad debt expense increased in fiscal 2020 due to losses on client forward contracts and currency swaps following sharp moves in the Japanese yen.
+The Company provides execution, clearing and advisory services to commercial and institutional clients across North America and Europe.
+Interest income declined by $6.1 million because of lower short-term interest rates and a smaller average balance of client margin loans.
+Higher volatility in crude oil and natural gas markets resulted in increased demand for our commodity futures clearing services.
+Our risk committee meets quarterly to review counterparty exposures, collateral levels and the adequacy of the allowance for doubtful accounts.
+Credit losses on client receivables were driven by defaults among smaller commercial clients exposed to energy commodity prices.
+The transition from LIBOR to the Secured Overnight Financing Rate led to a one-time increase in operating expenses for systems and legal work.
