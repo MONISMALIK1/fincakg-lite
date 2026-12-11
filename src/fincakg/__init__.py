@@ -8,4 +8,4 @@ from .pipeline import Pipeline, Resources, read_documents
 from .resources import AliasTable, Ontology, Vocabulary
 
 __all__ = ["CausalKG", "Pipeline", "Resources", "read_documents", "AliasTable", "Ontology", "Vocabulary"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

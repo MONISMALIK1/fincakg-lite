@@ -89,15 +89,37 @@ Step 1: F1 96.19% (validation) and 95.91% (prediction). Step 3: mean F1 98.70% o
    relations). The ontology mostly densifies links between known concepts rather
    than adding new ones. Whether those extra links are correct is unmeasured.
 
+## 4b. What this repo measured about points 3–6
+
+- **Point 5 (no edge evaluation).** On 33 hand-labelled sentences, the
+  ontology raises edge recall from 52% to 91% (dev). It lowers precision from
+  80% to 70%. Paired bootstrap ΔF1 = +13.5 points, 95% CI [+4.3, +24.1]. The
+  size gain does carry over to correct edges, but it comes with a precision
+  cost the paper does not report.
+- **Point 3 (Cartesian bonding).** A clause-aware bonder that unfolds nested
+  connectives and drops concession clauses improves edge F1 by +9.9 points
+  overall (CI [+3.0, +18.6]) and by +20.0 on the held-out split.
+- **Point 4 (unranked inference).** Hypotheses now carry a hop-decayed score
+  and a corpus evidence label.
+- **Point 6 (relations grow faster than nodes).** Most new FinCaKG-Onto false
+  positives come from entities that modify the effect head ("commodity
+  *futures* clearing services"). The ontology densifies edges partly by
+  bonding modifiers.
+
+All on a tiny, single-annotator gold set: a harness, not a result.
+
 ## 5. Where I would take it (master's research direction)
 
 - **LLM-based extraction constrained by the ontology.** Replace Steps 2–3* with an
   LLM that extracts typed (cause, effect) pairs, with FIBO classes as the allowed
   output vocabulary. Compare it against the paper's pipeline on precision and
   ontology consistency.
-- **Edge-level evaluation.** A human-reviewed gold set of causal edges, and
-  metrics for correct edges, correct direction, and ontology consistency of node
-  types.
+- **Edge-level evaluation at scale.** The harness exists here (gold edges,
+  direction errors, paired bootstrap). It needs a multi-annotator gold set with
+  agreement scores, and metrics for ontology consistency of node types.
+- **Head-aware, polarity-aware bonding.** Bond only the head of each span, not
+  its modifiers. Label each edge increase/decrease, since an "offset by" is a
+  cause of opposite sign.
 - **Ranked, verifiable inference.** Score taxonomy-derived hypotheses with
   textual evidence retrieval. A hypothesis is promoted to a fact only after
   evidence or review. My project LoreMesh already separates predictions from

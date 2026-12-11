@@ -38,7 +38,8 @@ class PRF:
 
 def spans_from_bio(tags: list[str]) -> set[tuple[str, int, int]]:
     """Strict BIO decoding: a span is (type, start, end); I- without B- is ignored."""
-    spans, cur = set(), None
+    spans: set[tuple[str, int, int]] = set()
+    cur: tuple[str, int] | None = None
     for i, tag in enumerate(tags + ["O"]):
         if tag.startswith("B-") or tag == "O" or (tag.startswith("I-") and (cur is None or cur[0] != tag[2:])):
             if cur is not None:
@@ -77,3 +78,102 @@ def evaluate(gold: list[dict], classifier: SentenceClassifier, identifier: SpanI
             prf.fn += len(g - p)
     micro = PRF(*(sum(getattr(x, k) for x in per_type.values()) for k in ("tp", "fp", "fn")))
     return {"step1": step1, "CAUSE": per_type["C"], "EFFECT": per_type["E"], "span_micro": micro}
+
+
+# ---------------------------------------------------------------- edges
+# The paper compares the two graphs by size only (Table 5). This evaluates
+# the graph itself: for each gold sentence, the (cause, effect) entity pairs
+# produced by Steps 1-4 are compared with hand-labelled gold pairs.
+
+
+@dataclass
+class EdgeScore:
+    prf: PRF
+    reversed: int = 0  # predicted (a, b) where gold has (b, a): direction errors
+
+    def as_dict(self) -> dict:
+        p = self.prf
+        return {"precision": p.precision, "recall": p.recall, "f1": p.f1,
+                "tp": p.tp, "fp": p.fp, "fn": p.fn, "reversed": self.reversed}
+
+
+def predict_edges(pipeline, sentence: str) -> tuple[set, set]:
+    """Steps 1-4 on one sentence; returns (FinCaKG pairs, FinCaKG-Onto pairs)."""
+    if not pipeline.classifier.is_causal(sentence):
+        return set(), set()
+    spans = pipeline.span_identifier.identify(sentence)
+    if spans is None:
+        return set(), set()
+    plain, onto = pipeline.bond_pair(spans.cause, spans.effect)
+    return set(plain), set(onto)
+
+
+def evaluate_edges(gold: list[dict], pipeline, split: str | None = None) -> dict:
+    """Micro P/R/F1 over (sentence, cause, effect) triples for both graphs."""
+    scores = {"plain": EdgeScore(PRF()), "onto": EdgeScore(PRF())}
+    rows = []
+    for ex in gold:
+        if split and ex.get("split") != split:
+            continue
+        g = {tuple(e) for e in ex["edges"]}
+        preds = dict(zip(("plain", "onto"), predict_edges(pipeline, ex["sentence"])))
+        for key, pred in preds.items():
+            s = scores[key]
+            s.prf.tp += len(pred & g)
+            s.prf.fp += len(pred - g)
+            s.prf.fn += len(g - pred)
+            s.reversed += sum((b, a) in g for a, b in pred - g)
+        rows.append({**ex, "pred_plain": sorted(preds["plain"]), "pred_onto": sorted(preds["onto"])})
+    return {"scores": {k: v.as_dict() for k, v in scores.items()}, "examples": rows}
+
+
+def compare_bonding(gold: list[dict], resources) -> dict:
+    """Edge scores for every Step 4 strategy x graph x split."""
+    from .pipeline import Pipeline
+    from .steps import BONDERS
+
+    out = {}
+    for name, factory in BONDERS.items():
+        pipe = Pipeline(resources, bonder=factory())
+        out[name] = {split: evaluate_edges(gold, pipe, split)["scores"] for split in ("dev", "test")}
+    return out
+
+
+def _counts(pipeline, gold: list[dict], graph: str) -> list[tuple[int, int, int]]:
+    idx = 0 if graph == "plain" else 1
+    out = []
+    for ex in gold:
+        g, pred = {tuple(e) for e in ex["edges"]}, predict_edges(pipeline, ex["sentence"])[idx]
+        out.append((len(pred & g), len(pred - g), len(g - pred)))
+    return out
+
+
+def _f1(rows) -> float:
+    return PRF(*map(sum, zip(*rows))).f1 if rows else 0.0
+
+
+def paired_bootstrap(gold: list[dict], pipe_a, pipe_b, graph: str = "onto",
+                     n: int = 2000, seed: int = 0, graph_a: str | None = None) -> dict:
+    """Paired bootstrap over sentences (Koehn 2004; Berg-Kirkpatrick et al. 2012).
+
+    Resamples gold sentences with replacement and recomputes micro F1 for both
+    systems on the same sample (system A may use another graph via graph_a,
+    e.g. FinCaKG vs FinCaKG-Onto from one pipeline). Returns the observed F1 difference (B - A),
+    a 95% percentile interval, and p = share of resamples where B <= A.
+    """
+    import random
+
+    a, b = _counts(pipe_a, gold, graph_a or graph), _counts(pipe_b, gold, graph)
+    rng, k = random.Random(seed), len(gold)
+    diffs = []
+    for _ in range(n):
+        ids = [rng.randrange(k) for _ in range(k)]
+        diffs.append(_f1([b[i] for i in ids]) - _f1([a[i] for i in ids]))
+    diffs.sort()
+    return {
+        "delta_f1": _f1(b) - _f1(a),
+        "ci95": (diffs[int(0.025 * n)], diffs[int(0.975 * n) - 1]),
+        "p_value": sum(d <= 0 for d in diffs) / n,
+        "sentences": k,
+        "resamples": n,
+    }

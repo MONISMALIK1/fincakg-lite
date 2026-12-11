@@ -14,10 +14,10 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .evaluate import evaluate, load_gold
+from .evaluate import compare_bonding, evaluate, evaluate_edges, load_gold, paired_bootstrap
 from .graph import CausalKG
 from .pipeline import Pipeline, Resources, read_documents
-from .steps import ConnectiveSpanIdentifier, LexiconSentenceClassifier
+from .steps import BONDERS, ConnectiveSpanIdentifier, LexiconSentenceClassifier
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 2 * 1024 * 1024  # 2 MiB of text is plenty for an interactive demo
@@ -41,7 +41,8 @@ def graph_payload(kg: CausalKG) -> dict:
         "stats": kg.stats(),
         "nodes": nodes,
         "edges": [
-            {"source": c, "target": e, "weight": w, "evidence": kg.evidence.get((c, e), [])}
+            {"source": c, "target": e, "weight": w, "docs": len(kg.edge_docs.get((c, e), ())),
+             "evidence": kg.evidence.get((c, e), [])}
             for (c, e), w in sorted(kg.causal.items())
         ],
         "taxonomy": [
@@ -61,32 +62,35 @@ class App:
         self.resources = Resources.from_dir(data_dir, ontology)
         self._lock = threading.Lock()
         self._cache: tuple[str, tuple] | None = None
+        self._eval: dict | None = None
 
     def sample(self) -> dict[str, str]:
         return read_documents(self.data_dir / "sample_reports")
 
-    def build(self, docs: dict[str, str]):
-        key = hashlib.sha256(json.dumps(docs, sort_keys=True).encode()).hexdigest()
+    def build(self, docs: dict[str, str], bonding: str = "cartesian"):
+        key = hashlib.sha256(json.dumps([bonding, docs], sort_keys=True).encode()).hexdigest()
         with self._lock:
             if self._cache and self._cache[0] == key:
                 return self._cache[1]
-            result = Pipeline(self.resources).run(docs)
+            result = Pipeline(self.resources, bonder=BONDERS[bonding]()).run(docs)
             self._cache = (key, result)
             return result
 
-    def build_payload(self, docs: dict[str, str]) -> dict:
-        plain, onto, log = self.build(docs)
+    def build_payload(self, docs: dict[str, str], bonding: str = "cartesian") -> dict:
+        plain, onto, log = self.build(docs, bonding)
         return {
-            "log": {k: v for k, v in vars(log).items() if k not in {"spans", "trace"}},
+            "bonding": bonding,
+            "log": {k: v for k, v in vars(log).items() if k not in {"spans", "trace", "mentions"}},
             "trace": log.trace,
             "plain": graph_payload(plain),
             "onto": graph_payload(onto),
         }
 
-    def explore(self, docs: dict[str, str], anchor: str, graph: str, depth: int) -> dict:
-        plain, onto, _ = self.build(docs)
+    def explore(self, docs: dict[str, str], anchor: str, graph: str, depth: int, bonding: str = "cartesian") -> dict:
+        plain, onto, log = self.build(docs, bonding)
         kg = onto if graph == "onto" else plain
-        result = kg.explore(anchor, self.resources.ontology if graph == "onto" else None, depth)
+        result = kg.explore(anchor, self.resources.ontology if graph == "onto" else None, depth,
+                            mentions=log.mentions, sentences=log.sentence_texts())
         result["effects"] = kg.effects_of(anchor)
         result["types"] = sorted(kg.node_types.get(anchor, ()))
         result["evidence"] = {c: kg.evidence.get((c, anchor), []) for c, _ in result["direct_causes"]}
@@ -109,7 +113,31 @@ class App:
                 "pred_cause": out.cause if out else None,
                 "pred_effect": out.effect if out else None,
             })
-        return {"scores": rows, "examples": examples}
+        return {"scores": rows, "examples": examples, "edges": self.edge_payload()}
+
+    def edge_payload(self) -> dict:
+        """Edge-level evaluation (Steps 1-4); deterministic, so computed once."""
+        if self._eval is None:
+            gold = load_gold(self.data_dir / "gold_edges.jsonl")
+            a = Pipeline(self.resources, bonder=BONDERS["cartesian"]())
+            b = Pipeline(self.resources, bonder=BONDERS["clause"]())
+            test = [e for e in gold if e.get("split") == "test"]
+            self._eval = {
+                "table": compare_bonding(gold, self.resources),
+                "bootstrap": [
+                    {"label": "Clause-aware vs Cartesian, FinCaKG-Onto, test split",
+                     **paired_bootstrap(test, a, b, "onto")},
+                    {"label": "Clause-aware vs Cartesian, FinCaKG-Onto, all sentences",
+                     **paired_bootstrap(gold, a, b, "onto")},
+                    {"label": "FinCaKG-Onto vs FinCaKG, Cartesian (paper), all sentences",
+                     **paired_bootstrap(gold, a, a, "onto", graph_a="plain")},
+                ],
+                "examples": {
+                    "cartesian": evaluate_edges(gold, a)["examples"],
+                    "clause": evaluate_edges(gold, b)["examples"],
+                },
+            }
+        return self._eval
 
 
 def _validate_docs(body: dict) -> dict[str, str]:
@@ -164,15 +192,18 @@ def make_handler(app: App):
             try:
                 body = json.loads(self.rfile.read(length))
                 docs = _validate_docs(body)
+                bonding = body.get("bonding", "cartesian")
+                if bonding not in BONDERS:
+                    raise ValueError(f"'bonding' must be one of {sorted(BONDERS)}")
                 if self.path == "/api/build":
-                    return self._json(app.build_payload(docs))
+                    return self._json(app.build_payload(docs, bonding))
                 if self.path == "/api/explore":
                     anchor = str(body.get("anchor", "")).strip()
                     if not anchor:
                         raise ValueError("'anchor' is required")
                     graph = "plain" if body.get("graph") == "plain" else "onto"
                     depth = max(1, min(int(body.get("depth", 1)), 4))
-                    return self._json(app.explore(docs, anchor, graph, depth))
+                    return self._json(app.explore(docs, anchor, graph, depth, bonding))
                 return self._error(HTTPStatus.NOT_FOUND, "unknown endpoint")
             except (ValueError, TypeError, json.JSONDecodeError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))

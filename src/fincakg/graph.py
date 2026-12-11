@@ -7,6 +7,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import Any
 
 from .resources import Ontology
 
@@ -17,6 +18,7 @@ class CausalKG:
     node_types: dict[str, set[str]] = field(default_factory=dict)
     causal: Counter = field(default_factory=Counter)  # (cause, effect) -> frequency
     evidence: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    edge_docs: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     subclass_of: set[tuple[str, str]] = field(default_factory=set)  # T-Box
     type_of: set[tuple[str, str]] = field(default_factory=set)  # A-Box
     docs: set[str] = field(default_factory=set)
@@ -25,8 +27,9 @@ class CausalKG:
     def add_node(self, label: str, kind: str) -> None:
         self.node_types.setdefault(label, set()).add(kind)
 
-    def add_causal(self, cause: str, effect: str, sentence: str, max_evidence: int = 3) -> None:
+    def add_causal(self, cause: str, effect: str, sentence: str, doc: str = "", max_evidence: int = 3) -> None:
         self.causal[(cause, effect)] += 1
+        self.edge_docs.setdefault((cause, effect), set()).add(doc)
         ev = self.evidence.setdefault((cause, effect), [])
         if len(ev) < max_evidence and sentence not in ev:
             ev.append(sentence)
@@ -87,17 +90,35 @@ class CausalKG:
             ((e, w) for (c, e), w in self.causal.items() if c == cause), key=lambda x: (-x[1], x[0])
         )
 
-    def explore(self, anchor: str, onto: Ontology | None = None, depth: int = 1) -> dict:
+    def explore(
+        self,
+        anchor: str,
+        onto: Ontology | None = None,
+        depth: int = 1,
+        mentions: dict[str, set[int]] | None = None,
+        sentences: list[str] | None = None,
+        decay: float = 0.5,
+    ) -> dict:
         """Section 6.2: query an anchor, list its causes, then expand every
         cause that is a FIBO concept to its subclasses/instances.
 
         Expanded nodes are *hypotheses* ("might also cause"), never facts:
         they are returned separately with the path that produced them.
+
+        The paper lists hypotheses unranked. Here each one gets
+          score    = w(cause -> anchor) / max_w  *  decay ** (levels - 1)
+                     (stronger parent link, fewer taxonomy hops = higher),
+          evidence = "co-mentioned" if some corpus sentence names both the
+                     candidate and the anchor, "mentioned" if the candidate
+                     occurs anywhere in the corpus, else "unattested",
+        and the list is sorted by evidence, then score. `mentions` maps an
+        entity to the indices of the `sentences` that mention it.
         """
         direct = self.causes_of(anchor)
-        inferred = []
+        inferred: list[dict[str, Any]] = []
         if onto is not None:
             known = {c for c, _ in direct} | {anchor}
+            max_w = max((w for _, w in direct), default=1)
             for cause, weight in direct:
                 if onto.kind(cause) != "FIBO_concept":
                     continue
@@ -105,14 +126,23 @@ class CausalKG:
                     if sub in known:
                         continue
                     rel = "rdf:type" if sub in onto.instances and level == 1 else "rdfs:subClassOf"
-                    inferred.append(
-                        {
-                            "candidate": sub,
-                            "via": cause,
-                            "levels": level,
-                            "path": f"{sub} --{rel}{'*' if level > 1 else ''}--> {cause} --cause({weight})--> {anchor}",
-                        }
-                    )
+                    hyp = {
+                        "candidate": sub,
+                        "via": cause,
+                        "levels": level,
+                        "score": round(weight / max_w * decay ** (level - 1), 4),
+                        "path": f"{sub} --{rel}{'*' if level > 1 else ''}--> {cause} --cause({weight})--> {anchor}",
+                    }
+                    if mentions is not None:
+                        both = sorted(mentions.get(sub, set()) & mentions.get(anchor, set()))
+                        hyp["evidence"] = (
+                            "co-mentioned" if both else "mentioned" if mentions.get(sub) else "unattested"
+                        )
+                        if sentences is not None:
+                            hyp["evidence_sentences"] = [sentences[i] for i in both[:2]]
+                    inferred.append(hyp)
+            rank = {"co-mentioned": 0, "mentioned": 1, "unattested": 2}
+            inferred.sort(key=lambda h: (rank.get(h.get("evidence", ""), 0), -h["score"], h["candidate"]))
         return {"anchor": anchor, "direct_causes": direct, "inferred_causes": inferred}
 
     # ------------------------------------------------------------ export
@@ -123,7 +153,8 @@ class CausalKG:
                 "stats": self.stats(),
                 "nodes": [{"label": n, "types": sorted(t)} for n, t in sorted(self.node_types.items())],
                 "causal_edges": [
-                    {"cause": c, "effect": e, "weight": w, "evidence": self.evidence.get((c, e), [])}
+                    {"cause": c, "effect": e, "weight": w, "doc_support": len(self.edge_docs.get((c, e), ())),
+                     "evidence": self.evidence.get((c, e), [])}
                     for (c, e), w in sorted(self.causal.items())
                 ],
                 "subclass_of": sorted(self.subclass_of),

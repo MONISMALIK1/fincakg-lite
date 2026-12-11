@@ -50,16 +50,16 @@ class StepTests(unittest.TestCase):
         self.assertTrue(spans.cause.startswith("$2.7 million of client OTC derivative"))
         self.assertEqual(spans.tags.count("B-C"), 1)
         self.assertEqual(spans.tags.count("B-E"), 1)
-        effect_kw = {m.entity for m in self.pipe.keyword_predictor.predict(spans.effect)}  # Step 3
+        effect_kw = {m.entity for m in self.pipe.predictor.predict(spans.effect)}  # Step 3
         self.assertIn("Bad debt", effect_kw)
-        cause_links = {m.entity for m in self.pipe.entity_linker.link(spans.cause)}  # Step 3*
+        cause_links = {m.entity for m in self.pipe.linker.link(spans.cause)}  # Step 3*
         self.assertIn("Derivative (finance)", cause_links)
-        cause_kw = self.pipe.keyword_predictor.predict(spans.cause)
-        pairs_plain = bond(cause_kw, self.pipe.keyword_predictor.predict(spans.effect))
+        cause_kw = self.pipe.predictor.predict(spans.cause)
+        pairs_plain = bond(cause_kw, self.pipe.predictor.predict(spans.effect))
         self.assertNotIn(("Derivative (finance)", "Bad debt"), pairs_plain)
         pairs_onto = bond(
-            cause_kw + self.pipe.entity_linker.link(spans.cause),
-            self.pipe.keyword_predictor.predict(spans.effect),
+            cause_kw + self.pipe.linker.link(spans.cause),
+            self.pipe.predictor.predict(spans.effect),
         )
         self.assertIn(("Derivative (finance)", "Bad debt"), pairs_onto)  # Step 4
 
@@ -83,7 +83,7 @@ class StepTests(unittest.TestCase):
         self.assertEqual(sorted(bond(c, e)), [("A", "B"), ("A", "C"), ("B", "C")])
 
     def test_alias_and_instance_linking(self):
-        links = {m.entity: m.kind for m in self.pipe.entity_linker.link("strength of the U.S. dollar and SOFR")}
+        links = {m.entity: m.kind for m in self.pipe.linker.link("strength of the U.S. dollar and SOFR")}
         self.assertEqual(links.get("United States dollar"), "FIBO_instance")
         self.assertEqual(links.get("Secured Overnight Financing Rate"), "FIBO_instance")
 

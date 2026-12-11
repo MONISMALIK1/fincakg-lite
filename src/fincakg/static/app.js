@@ -60,7 +60,7 @@ async function build() {
   if (!Object.keys(docs).length) return toast("Add some report text first.");
   const btn = $("#buildBtn"); btn.disabled = true; btn.textContent = "Building…";
   try {
-    state.result = await api("/api/build", { docs });
+    state.result = await api("/api/build", { docs, bonding: $("#bondingSel").value });
     state.builtDocs = docs;
     renderOverview(); renderGraph(); renderTrace(); fillNodeOptions();
     toast(`Built: ${state.result.onto.stats.nodes} nodes, ${state.result.onto.stats.relations} causal relations (Onto)`);
@@ -168,7 +168,7 @@ async function runExplore() {
   if (!anchor) return;
   const graph = $("#exploreGraph").value, depth = +$("#exploreDepth").value;
   let r;
-  try { r = await api("/api/explore", { docs: state.builtDocs, anchor, graph, depth }); }
+  try { r = await api("/api/explore", { docs: state.builtDocs, anchor, graph, depth, bonding: state.result.bonding }); }
   catch (e) { return toast(e.message); }
   const maxW = Math.max(1, ...r.direct_causes.map(c => c[1]), ...r.effects.map(c => c[1]));
   const rank = (items, evid) => items.length ? h("ul", { class: "rank" }, items.map(([lbl, w]) => h("li", {},
@@ -185,12 +185,15 @@ async function runExplore() {
       h("div", { class: "card" }, h("h3", {}, `Effects (${r.effects.length})`), rank(r.effects, r.effect_evidence))),
     h("div", { class: "card", style: "margin-top:16px" },
       h("h3", {}, `Ontology-inferred hypotheses (${r.inferred_causes.length})`),
-      h("div", { class: "callout" }, "These causes are not stated in any sentence. They are proposed because they are subclasses or instances of a stated cause (paper §6.2). Treat them as candidates to verify, not facts."),
+      h("div", { class: "callout" }, "These causes are not stated in any sentence. They are proposed because they are subclasses or instances of a stated cause (paper §6.2). Treat them as candidates to verify, not facts. Ranked by textual evidence (co-mentioned with the anchor > mentioned in the corpus > unattested), then by score = parent edge weight × 0.5^(hops − 1)."),
       graph === "plain" ? h("p", { class: "sub" }, "The plain FinCaKG has no taxonomy, so it cannot infer anything. Switch to FinCaKG-Onto.") :
         r.inferred_causes.length ? r.inferred_causes.map(x => h("div", { class: "hypo" },
           h("span", { class: "cand", onclick: () => exploreAnchor(x.candidate) }, x.candidate),
           h("span", { class: "arrow" }, x.levels > 1 ? `subClassOf×${x.levels} →` : "subClassOf/type →"),
-          h("span", {}, x.via), h("span", { class: "arrow" }, "cause →"), h("b", {}, r.anchor))) :
+          h("span", {}, x.via), h("span", { class: "arrow" }, "cause →"), h("b", {}, r.anchor),
+          h("span", { class: "spacer" }), pill(x.evidence, "ev-" + x.evidence), h("span", { class: "score" }, x.score.toFixed(2)),
+          (x.evidence_sentences || []).length ? h("details", { class: "hypo-ev" }, h("summary", {}, "co-mention"),
+            x.evidence_sentences.map(s => h("p", {}, s))) : null)) :
         h("p", { class: "sub" }, "No cause of this anchor is a FIBO class with subclasses.")));
 }
 
@@ -240,7 +243,8 @@ async function renderEval() {
       h("table", { class: "scores" }, h("tr", {}, ["", "Precision", "Recall", "F1", "TP", "FP", "FN"].map(x => h("th", {}, x))),
         Object.entries(r.scores).map(([k, s]) => h("tr", {}, h("td", {}, names[k] || k), h("td", {}, pct(s.precision)), h("td", {}, pct(s.recall)),
           h("td", {}, h("b", {}, pct(s.f1))), h("td", {}, s.tp), h("td", {}, s.fp), h("td", {}, s.fn))))),
-    h("div", { class: "card" }, h("h3", {}, "Examples: gold vs predicted"),
+    ...edgeCard(r.edges),
+    h("div", { class: "card" }, h("h3", {}, "Step 2 examples: gold vs predicted spans"),
       r.examples.map(ex => {
         const s1ok = ex.pred_causal === ex.causal;
         return h("div", { class: "ex" },
@@ -252,6 +256,45 @@ async function renderEval() {
               h("span", { class: "h" }, "effect"), h("span", {}, ex.effect), h("span", { class: same(ex.effect, ex.pred_effect) ? "ok" : "bad" }, ex.pred_effect ?? "–")] : null),
           ex.note ? h("div", { class: "note" }, ex.note) : null);
       })));
+}
+
+function edgeCard(E) {
+  const label = { cartesian: "Cartesian (paper)", clause: "Clause-aware" }, gname = { plain: "FinCaKG", onto: "FinCaKG-Onto" };
+  const rows = [];
+  for (const [b, splits] of Object.entries(E.table))
+    for (const [sp, graphs] of Object.entries(splits))
+      for (const [g, s] of Object.entries(graphs))
+        rows.push(h("tr", { class: b === "clause" ? "hl" : "" }, h("td", {}, label[b]), h("td", {}, sp), h("td", {}, gname[g]),
+          h("td", {}, pct(s.precision)), h("td", {}, pct(s.recall)), h("td", {}, h("b", {}, pct(s.f1))),
+          h("td", {}, s.tp), h("td", {}, s.fp), h("td", {}, s.fn), h("td", {}, s.reversed)));
+  const sign = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1);
+  const key = p => p.join(" → ");
+  const edgeList = (pred, gold) => {
+    const g = new Set(gold.map(key)), pr = new Set(pred.map(key));
+    const items = [...pred.map(p => h("span", { class: "pair " + (g.has(key(p)) ? "ok" : "bad") }, key(p))),
+      ...gold.filter(p => !pr.has(key(p))).map(p => h("span", { class: "pair miss" }, key(p)))];
+    return items.length ? items : h("span", { class: "sub", style: "margin:0" }, "none");
+  };
+  return [
+    h("div", { class: "card" }, h("h3", {}, "Steps 1–4: causal edges (data/gold_edges.jsonl)"),
+      h("p", { class: "sub" }, "The paper compares the two graphs only by size. This scores the edges themselves: micro P/R/F1 over (sentence, cause, effect) triples against hand-labelled gold edges. ‘rev’ counts predicted edges whose reverse is gold (direction errors). The test split was held out while the clause-aware bonder was developed on dev; it is small and single-annotator, so read it as a sanity check, not a benchmark."),
+      h("table", { class: "scores" }, h("tr", {}, ["Bonding", "Split", "Graph", "Precision", "Recall", "F1", "TP", "FP", "FN", "rev"].map(x => h("th", {}, x))), rows),
+      h("h4", { style: "margin-top:16px" }, "Paired bootstrap (2,000 resamples of sentences)"),
+      h("table", { class: "scores" }, h("tr", {}, ["Comparison", "ΔF1 (pts)", "95% interval", "p (one-sided)", "n"].map(x => h("th", {}, x))),
+        E.bootstrap.map(t => h("tr", {}, h("td", {}, t.label), h("td", {}, h("b", {}, sign(t.delta_f1))),
+          h("td", {}, `[${sign(t.ci95[0])}, ${sign(t.ci95[1])}]`), h("td", {}, t.p_value < 0.001 ? "< 0.001" : t.p_value.toFixed(3)), h("td", {}, t.sentences))))),
+    h("div", { class: "card" }, h("h3", {}, "Edge examples (FinCaKG-Onto)"),
+      h("p", { class: "sub" }, h("span", { class: "pair ok" }, "correct"), " ", h("span", { class: "pair bad" }, "false positive"), " ", h("span", { class: "pair miss" }, "missed gold edge")),
+      E.examples.cartesian.map((ex, i) => {
+        const cl = E.examples.clause[i];
+        return h("div", { class: "ex" },
+          h("div", { class: "q" }, ex.sentence, " ", pill(ex.split, ex.split === "test" ? "gain" : "no")),
+          h("div", { class: "stepgrid" },
+            h("div", { class: "k" }, "Cartesian"), h("div", { class: "v" }, edgeList(ex.pred_onto, ex.edges)),
+            h("div", { class: "k" }, "Clause-aware"), h("div", { class: "v" }, edgeList(cl.pred_onto, ex.edges))),
+          ex.note ? h("div", { class: "note" }, ex.note) : null);
+      })),
+  ];
 }
 
 /* ------------------------------------------------------------ wiring */

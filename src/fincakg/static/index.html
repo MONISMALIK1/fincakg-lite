@@ -28,6 +28,12 @@
       <button class="btn small" id="uploadBtn">Upload .txt</button>
       <button class="btn small" id="resetBtn">Reset to sample</button>
       <input type="file" id="fileInput" accept=".txt,.md,text/plain" multiple hidden>
+      <label class="field" for="bondingSel">Step 4 bonding
+        <select id="bondingSel">
+          <option value="cartesian">Cartesian product (paper)</option>
+          <option value="clause">Clause-aware (chains, concessions)</option>
+        </select>
+      </label>
       <button class="btn primary" id="buildBtn">Build knowledge graphs</button>
     </div>
     <div class="hint">Sentences shorter than 70 characters are skipped (paper, §4.1).</div>

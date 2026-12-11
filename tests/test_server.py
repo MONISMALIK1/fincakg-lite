@@ -78,6 +78,27 @@ class ServerTests(unittest.TestCase):
         self.assertIn("step1", r["scores"])
         self.assertEqual(len(r["examples"]), 15)
 
+    def test_bonding_option(self):
+        status, cart = self.post("/api/build", {"docs": self.docs})
+        status2, clause = self.post("/api/build", {"docs": self.docs, "bonding": "clause"})
+        self.assertEqual((status, status2), (200, 200))
+        self.assertEqual((cart["bonding"], clause["bonding"]), ("cartesian", "clause"))
+        edges = {(e["source"], e["target"]) for e in clause["onto"]["edges"]}
+        self.assertIn(("Inflation", "Cost of goods sold"), edges)
+        status, err = self.post("/api/build", {"docs": self.docs, "bonding": "nope"})
+        self.assertEqual(status, 400)
+
+    def test_eval_has_edge_scores(self):
+        _, body = self.get("/api/eval")
+        edges = json.loads(body)["edges"]
+        self.assertEqual(set(edges["table"]), {"cartesian", "clause"})
+        self.assertEqual(len(edges["bootstrap"]), 3)
+
+    def test_explore_returns_ranked_hypotheses(self):
+        status, r = self.post("/api/explore", {"docs": self.docs, "anchor": "Bad debt", "depth": 2})
+        self.assertEqual(status, 200)
+        self.assertTrue(all("evidence" in h and "score" in h for h in r["inferred_causes"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,10 +7,11 @@ import json
 import sys
 from pathlib import Path
 
-from .evaluate import evaluate, load_gold
+from .evaluate import compare_bonding, evaluate, load_gold, paired_bootstrap
 from .graph import CausalKG
 from .pipeline import Pipeline, Resources, read_documents
 from .resources import Ontology
+from .steps import BONDERS
 
 DEFAULT_DATA = Path(__file__).resolve().parents[2] / "data"
 
@@ -25,7 +26,7 @@ def _build(args):
     docs = read_documents(Path(args.reports))
     if not docs:
         sys.exit(f"no .txt/.md reports found under {args.reports}")
-    plain, onto, log = Pipeline(res).run(docs)
+    plain, onto, log = Pipeline(res, bonder=BONDERS[args.bonding]()).run(docs)
     return res, plain, onto, log
 
 
@@ -65,9 +66,10 @@ def cmd_build(args) -> None:
 
 
 def cmd_explore(args) -> None:
-    res, plain, onto, _ = _build(args)
+    res, plain, onto, log = _build(args)
     kg = onto if args.graph == "onto" else plain
-    result = kg.explore(args.anchor, res.ontology if args.graph == "onto" else None, depth=args.depth)
+    result = kg.explore(args.anchor, res.ontology if args.graph == "onto" else None, depth=args.depth,
+                        mentions=log.mentions, sentences=log.sentence_texts())
     if args.json:
         print(json.dumps(result, indent=2))
         return
@@ -81,9 +83,10 @@ def cmd_explore(args) -> None:
             for ev in kg.evidence.get((cause, args.anchor), []):
                 print(f"      \"{ev}\"")
     if result["inferred_causes"]:
-        print("\nHypotheses from the FIBO taxonomy (might also cause; not stated in any text):")
+        print("\nHypotheses from the FIBO taxonomy (might also cause; not stated in any text),")
+        print("ranked by textual evidence, then score:")
         for h in result["inferred_causes"]:
-            print(f"  {h['path']}")
+            print(f"  [{h['evidence']:<12} {h['score']:.2f}] {h['path']}")
 
 
 def cmd_eval(args) -> None:
@@ -95,6 +98,28 @@ def cmd_eval(args) -> None:
     print("Step 2, cause/effect spans (strict, seqeval-style):")
     for k in ("CAUSE", "EFFECT", "span_micro"):
         print("  " + scores[k].row(k))
+
+    edges = load_gold(Path(args.edges))
+    res = Resources.from_dir(Path(args.data))
+    print("\nSteps 1-4, causal edges (micro over sentence-level (cause, effect) pairs):")
+    print(f"  {'bonding':<10}{'split':<6}{'graph':<14}{'P':>8}{'R':>8}{'F1':>8}   tp  fp  fn  rev")
+    for bonding, splits in compare_bonding(edges, res).items():
+        for split, graphs in splits.items():
+            for graph, s in graphs.items():
+                name = "FinCaKG-Onto" if graph == "onto" else "FinCaKG"
+                print(f"  {bonding:<10}{split:<6}{name:<14}{s['precision']:>8.2%}{s['recall']:>8.2%}{s['f1']:>8.2%}"
+                      f"  {s['tp']:>3} {s['fp']:>3} {s['fn']:>3} {s['reversed']:>4}")
+    a, b = Pipeline(res, bonder=BONDERS["cartesian"]()), Pipeline(res, bonder=BONDERS["clause"]())
+    print("\nPaired bootstrap, 2000 resamples of sentences (F1 difference, 95% interval, one-sided p):")
+    tests = [
+        ("clause vs cartesian, FinCaKG-Onto, test", [e for e in edges if e.get("split") == "test"], a, b, "onto", None),
+        ("clause vs cartesian, FinCaKG-Onto, all ", edges, a, b, "onto", None),
+        ("Onto vs plain, cartesian (paper), all ", edges, a, a, "onto", "plain"),
+    ]
+    for label, gold, pa, pb, graph, graph_a in tests:
+        r = paired_bootstrap(gold, pa, pb, graph, graph_a=graph_a)
+        print(f"  {label}  dF1={r['delta_f1']:+.3f}  CI95=[{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}]"
+              f"  p={r['p_value']:.4f}  (n={r['sentences']})")
 
 
 def cmd_ui(args) -> None:
@@ -117,6 +142,8 @@ def main(argv: list[str] | None = None) -> None:
         sp.add_argument("--reports", default=str(DEFAULT_DATA / "sample_reports"))
         sp.add_argument("--data", default=str(DEFAULT_DATA), help="folder with vocabulary.txt, aliases.tsv, fibo_subset.tsv")
         sp.add_argument("--ontology", help="alternative ontology: .tsv, or FIBO .rdf/.owl (RDF/XML)")
+        sp.add_argument("--bonding", choices=sorted(BONDERS), default="cartesian",
+                        help="Step 4 strategy: the paper's Cartesian product (default) or clause-aware")
 
     b = sub.add_parser("build", help="build FinCaKG and FinCaKG-Onto and print the comparison table")
     common(b)
@@ -132,8 +159,10 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--json", action="store_true")
     e.set_defaults(func=cmd_explore)
 
-    v = sub.add_parser("eval", help="score Steps 1-2 against a labelled JSONL file")
+    v = sub.add_parser("eval", help="score Steps 1-2 (spans) and Steps 1-4 (edges) against gold JSONL")
     v.add_argument("--gold", default=str(DEFAULT_DATA / "gold_spans.jsonl"))
+    v.add_argument("--edges", default=str(DEFAULT_DATA / "gold_edges.jsonl"))
+    v.add_argument("--data", default=str(DEFAULT_DATA))
     v.set_defaults(func=cmd_eval)
 
     u = sub.add_parser("ui", help="open the local web interface")

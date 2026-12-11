@@ -112,8 +112,9 @@ class Ontology:
                     labels[iri] = label.text.strip()
                 if el.tag == f"{owl}Class":
                     for sc in el.findall(f"{rdfs}subClassOf"):
-                        if sc.get(f"{rdf}resource"):
-                            sub_edges.append((iri, sc.get(f"{rdf}resource")))
+                        parent = sc.get(f"{rdf}resource")
+                        if parent:
+                            sub_edges.append((iri, parent))
                 elif el.tag == f"{owl}NamedIndividual":
                     for t in el.findall(f"{rdf}type"):
                         res = t.get(f"{rdf}resource", "")
