@@ -60,9 +60,9 @@ async function build() {
   if (!Object.keys(docs).length) return toast("Add some report text first.");
   const btn = $("#buildBtn"); btn.disabled = true; btn.textContent = "Building…";
   try {
-    state.result = await api("/api/build", { docs, bonding: $("#bondingSel").value });
-    state.builtDocs = docs;
-    renderOverview(); renderGraph(); renderTrace(); fillNodeOptions();
+    const result = await api("/api/build", { docs, bonding: $("#bondingSel").value });
+    state.result = result; state.builtDocs = docs;
+    renderOverview(); fillReports(); renderGraph(); renderTrace(); fillNodeOptions();
     toast(`Built: ${state.result.onto.stats.nodes} nodes, ${state.result.onto.stats.relations} causal relations (Onto)`);
   } catch (e) { toast("Build failed: " + e.message); }
   finally { btn.disabled = false; btn.textContent = "Build knowledge graphs"; }
@@ -117,41 +117,6 @@ function legendItems() {
     h("span", {}, h("i", { class: "line", style: "border-color:var(--cause)" }), "cause"),
     h("span", {}, h("i", { class: "dash", style: "border-color:var(--fibo)" }), "subClassOf / type"),
   ];
-}
-
-/* ------------------------------------------------------------ graph */
-let kg;
-function renderGraph() {
-  if (!state.result) return;
-  const g = state.result[state.graph];
-  kg.setData(g.nodes, g.edges, g.taxonomy);
-  document.querySelectorAll("#graphSeg button").forEach(b => b.classList.toggle("active", b.dataset.g === state.graph));
-  showNode(null);
-}
-function showNode(id) {
-  const panel = $("#nodePanel");
-  if (!id || !state.result) {
-    const s = state.result ? state.result[state.graph].stats : null;
-    panel.replaceChildren(h("h3", {}, state.result ? state.result[state.graph].name : "Graph"),
-      h("p", { class: "sub" }, "Click a node to inspect it. Drag nodes to move them. Scroll to zoom, drag the background to pan."),
-      s ? h("p", {}, `${s.nodes} causal nodes · ${s.unique_edges} edges · ${s.taxonomic_edges} taxonomy edges`) : null,
-      h("div", { class: "legend" }, legendItems()));
-    return;
-  }
-  const g = state.result[state.graph];
-  const node = g.nodes.find(n => n.id === id) || { types: [] };
-  const causes = g.edges.filter(e => e.target === id).sort((x, y) => y.weight - x.weight);
-  const effects = g.edges.filter(e => e.source === id).sort((x, y) => y.weight - x.weight);
-  const tax = g.taxonomy.filter(t => t.source === id || t.target === id);
-  const list = (edges, key) => edges.length ? h("ul", { class: "rank" }, edges.map(e => h("li", {},
-    h("div", { class: "row" }, h("span", { class: "lbl", onclick: () => kg.select(e[key]) }, e[key]), h("span", { class: "w" }, "×" + e.weight)),
-    h("details", {}, h("summary", {}, "evidence"), h("div", { class: "ev" }, e.evidence.map(s => h("p", {}, s))))))) : h("p", { class: "sub" }, "none");
-  panel.replaceChildren(
-    h("h3", {}, id), h("div", { class: "types" }, node.types.map(kindPill)),
-    h("button", { class: "btn small", onclick: () => exploreAnchor(id) }, "Open in Explore →"),
-    h("h4", {}, `Causes (${causes.length})`), list(causes, "source"),
-    h("h4", {}, `Effects (${effects.length})`), list(effects, "target"),
-    tax.length ? [h("h4", {}, "Taxonomy"), h("ul", { class: "rank" }, tax.map(t => h("li", {}, `${t.source} — ${t.rel} → ${t.target}`)))] : null);
 }
 
 /* ------------------------------------------------------------ explore */
@@ -217,7 +182,11 @@ function renderTrace() {
     })));
     const ments = (arr) => arr.length ? arr.map(m => pill(m.entity, m.kind)) : h("span", { class: "sub", style: "margin:0" }, "none");
     const plainSet = new Set((t.pairs_plain || []).map(p => p.join("→")));
-    const pairs = (arr, markGain) => arr.length ? arr.map(([c, e]) => h("span", { class: "pair" + (markGain && !plainSet.has(c + "→" + e) ? " gain" : "") }, `${c} → ${e}`))
+    const scoreOf = (c, e, show) => {
+      const l = show && (t.links || []).find(x => x.cause === c && x.effect === e);
+      return l ? h("b", { class: l.score < 0.5 ? "bad" : "ok" }, " " + l.score.toFixed(2)) : null;
+    };
+    const pairs = (arr, markGain) => arr.length ? arr.map(([c, e]) => h("span", { class: "pair" + (markGain && !plainSet.has(c + "→" + e) ? " gain" : "") }, `${c} → ${e}`, scoreOf(c, e, markGain)))
       : h("span", { class: "sub", style: "margin:0" }, "none");
     card.append(h("div", { class: "stepgrid" },
       h("div", { class: "k" }, "Step 3"), h("div", { class: "v" }, "cause: ", ments(t.keywords.cause), " effect: ", ments(t.keywords.effect)),
@@ -244,6 +213,7 @@ async function renderEval() {
         Object.entries(r.scores).map(([k, s]) => h("tr", {}, h("td", {}, names[k] || k), h("td", {}, pct(s.precision)), h("td", {}, pct(s.recall)),
           h("td", {}, h("b", {}, pct(s.f1))), h("td", {}, s.tp), h("td", {}, s.fp), h("td", {}, s.fn))))),
     ...edgeCard(r.edges),
+    checkerCard(r.edges.checker),
     h("div", { class: "card" }, h("h3", {}, "Step 2 examples: gold vs predicted spans"),
       r.examples.map(ex => {
         const s1ok = ex.pred_causal === ex.causal;
@@ -297,6 +267,27 @@ function edgeCard(E) {
   ];
 }
 
+function checkerCard(C) {
+  if (!C) return "";
+  const bond = { cartesian: "Cartesian (paper)", clause: "Clause-aware" }, kind = { none: "no checker", text: "text features only", full: "text + ontology features" };
+  const sign = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1), max = Math.max(...C.weights.map(w => Math.abs(w.weight)));
+  return h("div", { class: "card" }, h("h3", {}, "Link checker: can a model spot the wrong links?"),
+    h("p", { class: "sub" }, `Logistic regression on ${C.candidates} candidate links (${C.wrong} wrong) from ${C.sentences} labelled sentences. Links scoring below ${C.threshold} are dropped. Every sentence is scored by a model trained without it. Settings were fixed before looking at results, but the features were designed after reading the errors on these same sentences, so expect lower scores on new text.`),
+    h("table", { class: "scores" }, h("tr", {}, ["Bonding", "Checker", "Precision", "Recall", "F1", "TP", "FP", "FN"].map(x => h("th", {}, x))),
+      C.rows.map(r => h("tr", { class: r.checker === "full" ? "hl" : "" }, h("td", {}, bond[r.bonding]), h("td", {}, kind[r.checker]),
+        h("td", {}, pct(r.precision)), h("td", {}, pct(r.recall)), h("td", {}, h("b", {}, pct(r.f1))), h("td", {}, r.tp), h("td", {}, r.fp), h("td", {}, r.fn)))),
+    h("p", { style: "margin:10px 0 0" }, `Ranking quality (AUC, 0.5 = chance): ${C.auc.text.toFixed(2)} with text features only, ${C.auc.full.toFixed(2)} with ontology features added.`),
+    h("h4", { style: "margin-top:16px" }, "Paired bootstrap (2,000 resamples of sentences)"),
+    h("table", { class: "scores" }, h("tr", {}, ["Comparison", "ΔF1 (pts)", "95% interval", "p (one-sided)"].map(x => h("th", {}, x))),
+      C.bootstrap.map(t => h("tr", {}, h("td", {}, t.label), h("td", {}, h("b", {}, sign(t.delta_f1))),
+        h("td", {}, `[${sign(t.ci95[0])}, ${sign(t.ci95[1])}]`), h("td", {}, t.p_value < 0.001 ? "< 0.001" : t.p_value.toFixed(3))))),
+    h("h4", { style: "margin-top:16px" }, "What the model learned"),
+    h("p", { class: "sub", style: "margin:0 0 6px" }, "Weight of each feature: red lowers the score, green raises it."),
+    h("table", { class: "scores" }, C.weights.filter(w => Math.abs(w.weight) >= 0.1).map(w => h("tr", {}, h("td", {}, w.text), h("td", {}, pill(w.group, w.group === "ontology" ? "FIBO_concept" : "no")),
+      h("td", { style: "width:35%" }, h("div", { class: "bar", style: `width:${(Math.abs(w.weight) / max) * 100}%;background:${w.weight < 0 ? "#b91c1c" : "var(--fibo)"}` })),
+      h("td", {}, (w.weight > 0 ? "+" : "") + w.weight.toFixed(2))))));
+}
+
 /* ------------------------------------------------------------ wiring */
 function switchView(name) {
   document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.view === name));
@@ -306,18 +297,13 @@ function switchView(name) {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  kg = new KGraph($("#graph"), { onSelect: showNode });
+  initGraphTab();
   document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("click", () => switchView(b.dataset.view)));
-  document.querySelectorAll("#graphSeg button").forEach(b => b.addEventListener("click", () => { state.graph = b.dataset.g; renderGraph(); }));
   document.querySelectorAll("#traceSeg button").forEach(b => b.addEventListener("click", () => {
     state.traceFilter = b.dataset.f;
     document.querySelectorAll("#traceSeg button").forEach(x => x.classList.toggle("active", x === b));
     renderTrace();
   }));
-  $("#showTax").addEventListener("change", e => kg.setShowTax(e.target.checked));
-  $("#graphSearch").addEventListener("input", e => kg.applyFilters(e.target.value));
-  $("#fitBtn").addEventListener("click", () => kg.relayout());
-  $("#zoomFitBtn").addEventListener("click", () => kg.fit());
   $("#buildBtn").addEventListener("click", build);
   $("#exploreBtn").addEventListener("click", runExplore);
   $("#anchorInput").addEventListener("keydown", e => { if (e.key === "Enter") runExplore(); });

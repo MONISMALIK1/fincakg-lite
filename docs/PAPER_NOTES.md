@@ -93,7 +93,7 @@ Step 1: F1 96.19% (validation) and 95.91% (prediction). Step 3: mean F1 98.70% o
 
 - **Point 5 (no edge evaluation).** On 33 hand-labelled sentences, the
   ontology raises edge recall from 52% to 91% (dev). It lowers precision from
-  80% to 70%. Paired bootstrap ΔF1 = +13.5 points, 95% CI [+4.3, +24.1]. The
+  80% to 70% on dev, but not on the test split (71% for both graphs). Paired bootstrap ΔF1 = +13.5 points, 95% CI [+4.3, +24.1]. The
   size gain does carry over to correct edges, but it comes with a precision
   cost the paper does not report.
 - **Point 3 (Cartesian bonding).** A clause-aware bonder that unfolds nested

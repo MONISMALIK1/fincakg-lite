@@ -16,7 +16,7 @@ It builds two causality knowledge graphs from the **same** financial text:
 It then reproduces the paper's comparison (Table 5) and its ontology-based
 inference exploration (Section 6.2).
 
-Beyond reproduction, it addresses three gaps in the paper (see
+Beyond reproduction, it addresses four gaps in the paper (see
 [Beyond the paper](#beyond-the-paper)):
 
 1. **Edge-level evaluation.** The paper compares the graphs by size only. This
@@ -26,6 +26,20 @@ Beyond reproduction, it addresses three gaps in the paper (see
    flattens causal chains. An alternative bonder keeps them.
 3. **Ranked inference.** Taxonomy hypotheses are scored and checked against the
    corpus instead of listed unranked.
+
+4. **Link checker.** A small logistic regression scores every link and explains
+   the score.
+
+**Main findings** ([full write-up with pictures](docs/FINDINGS.md)), from a pilot on 33
+hand-labelled sentences:
+
+- The ontology doubles the links (30 → 60) and raises recall from 55% to 86%, while
+  precision moves from 76% to 70%.
+- Keeping causal chains instead of linking everything to everything adds 9.9 F1 points.
+- The link checker adds 6.0 F1 points to the paper's method, but almost nothing to the
+  clause-aware one, and ontology features did not measurably help it.
+
+![Cause to effect view; orange links exist only with the ontology](docs/screenshots/graph-flow.png)
 
 It has no dependencies (Python standard library only) and runs in under a
 second on a laptop. See [docs/PAPER_NOTES.md](docs/PAPER_NOTES.md) for a summary
@@ -41,7 +55,7 @@ fincakg explore "Bad debt" --evidence
 fincakg build --bonding clause   # same, with clause-aware Step 4
 fincakg eval                     # span scores (Steps 1-2) and edge scores (Steps 1-4) with bootstrap
 fincakg ui                       # web interface at http://127.0.0.1:8077
-python -m unittest discover -s tests   # 39 tests
+python -m unittest discover -s tests   # 52 tests
 mypy                                   # type check (pip install -e ".[dev]")
 ```
 
@@ -58,7 +72,7 @@ A local, dependency-free UI (no build step, no CDN):
 | Tab | What it shows |
 | --- | --- |
 | **Overview** | per-step counts, the plain-vs-ontology comparison table, and why the ontology adds edges |
-| **Graph** | interactive force-directed graph; switch FinCaKG / FinCaKG-Onto, toggle taxonomy edges, search, click a node for its causes, effects and evidence |
+| **Graph** | interactive graph as a network or left-to-right by causal depth; highlight the links that exist only because of the ontology, filter by report, rank key drivers by downstream reach, find causal paths between two terms with their evidence, save as PNG; link checker scores on every link, with reasons and a minimum-score filter |
 | **Explore** | the paper's §6.2 query: causes and effects of an anchor term, plus ontology-inferred hypotheses shown separately from facts |
 | **Pipeline trace** | every sentence through Steps 1–4: BIO-tagged cause/effect tokens, keywords (Step 3), FIBO links (Step 3*), and the pairs gained only through the ontology |
 | **Evaluation** | Step 1–2 scores and gold-vs-predicted examples |
@@ -68,9 +82,12 @@ Deep links work: `/#graph`, `/#explore`, `/#trace`, `/#eval`.
 
 ![Overview](docs/screenshots/overview.png)
 ![Graph](docs/screenshots/graph.png)
+![Causal path between two terms](docs/screenshots/graph-path.png)
+![Link scores with reasons](docs/screenshots/graph-scores.png)
 ![Explore](docs/screenshots/explore.png)
 ![Pipeline trace](docs/screenshots/trace.png)
 ![Evaluation](docs/screenshots/evaluation.png)
+![Link checker](docs/screenshots/link-checker.png)
 
 ## Command line
 
@@ -137,7 +154,7 @@ What this shows:
 
 - The ontology's gain is real at the edge level, not only in graph size. Recall
   rises from 52% to 91% on dev.
-- It also costs precision (80% to 70% on dev). Most of the new false positives
+- It may also cost precision (80% to 70% on dev, unchanged at 71% on test). Most of the new false positives
   are entities that only modify the effect (*"demand for our commodity
   **futures** clearing services"*). The paper has no measurement that could show
   this trade-off.
@@ -164,6 +181,37 @@ scores.
 
 The default stays the paper's Cartesian bonder, so `fincakg build` reproduces
 the paper. Pass `--bonding clause` or pick it in the UI to switch.
+
+### Link checker (`checker.LinkChecker`)
+
+A logistic regression (standard library, no dependencies) that scores each
+bonded link from 10 text features (another causal phrase between the terms,
+contrast clauses, prepositions, modifiers, ...) and 6 ontology features
+(instance or class, breadth of the class, shared branch, ...). It is trained on
+the 97 candidate links (27 wrong) of the 33 gold sentences. Scores are
+leave-one-sentence-out, in the table and in the UI.
+
+| FinCaKG-Onto, all 33 sentences | P | R | F1 |
+| --- | ---: | ---: | ---: |
+| Cartesian (paper) | 70.3% | 86.5% | 77.6% |
+| Cartesian + checker | 84.7% | 82.4% | 83.6% |
+| Clause-aware | 81.4% | 94.6% | 87.5% |
+| Clause-aware + checker | 85.9% | 90.5% | 88.2% |
+
+- On the paper's bonding the checker adds +6.0 F1 points (95% CI [+0.2, +11.1]).
+- On clause-aware bonding the gain (+0.7, CI [-4.4, +4.6]) is within noise. The
+  hand-written clause rules already remove most of what the checker learns.
+- **The ontology features do not help measurably here**: +0.3 to +0.4 F1 points over
+  text features alone, and a lower AUC (0.85 vs 0.88). With 27 wrong links and a
+  36-term taxonomy this is inconclusive, not a negative result.
+- Known failure: the paper's own example, `Derivative (finance) → Bad debt`, is
+  correct but scores near 0, mainly because the model learned to distrust broad
+  ontology classes as causes.
+
+The L2 strength (1) and the threshold (0.5) were fixed in advance. The features were
+designed after reading the errors on these same sentences, so expect lower
+scores on new text. The checker only annotates links; nothing is dropped unless
+you raise the minimum score in the UI.
 
 ### Ranked inference (`CausalKG.explore`)
 
@@ -198,6 +246,7 @@ The list is sorted by evidence, then by score.
 | 3* Entity linking | GENRE/mGENRE via Wikidata to FIBO | alias table (Wikidata's role) to FIBO labels | `steps.OntologyEntityLinker` |
 | 4 Causality bonding | cause keywords × effect keywords | same (default); clause-aware variant | `steps.CartesianBonder`, `steps.ClauseAwareBonder` |
 | 5 KG + taxonomy | FinCaKG / FinCaKG-Onto | same, plus JSON and RDF Turtle export | `graph.CausalKG` |
+| 4b Link check | none | logistic regression on text + ontology features | `checker.LinkChecker` |
 | Eval | P/R/F1; seqeval spans; graph size | same, plus edge-level P/R/F1 and paired bootstrap | `evaluate.py` |
 
 Each step sits behind a `Protocol`. To use the paper's neural models, implement

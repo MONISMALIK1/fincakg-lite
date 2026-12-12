@@ -18,25 +18,25 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
+body { display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
 button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; }
 
 /* ---------- header ---------- */
 header {
   display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap;
-  padding: 16px 24px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+  padding: 12px 24px 10px; border-bottom: 1px solid var(--line); background: var(--panel);
 }
 header h1 { font-size: 22px; letter-spacing: -0.01em; }
 header h1 span { color: var(--muted); font-weight: 400; }
-header .cite { color: var(--muted); font-size: 13px; }
+header .cite { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 320px; line-height: 1.35; }
 header .cite a { color: inherit; }
 
 /* ---------- layout ---------- */
-.app { display: grid; grid-template-columns: 340px 1fr; height: calc(100% - 59px); }
+.app { display: grid; grid-template-columns: 340px 1fr; flex: 1; min-height: 0; }
 aside { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-@media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } aside { max-height: 60vh; } }
+@media (max-width: 900px) { .app { grid-template-columns: 1fr; flex: none; } aside { max-height: 60vh; } }
 
 /* ---------- sidebar ---------- */
 .side-head { padding: 16px 16px 8px; }
@@ -109,15 +109,16 @@ table.cmp th { font-size: 12px; color: var(--muted); font-weight: 500; }
 .legend i.dash { width: 18px; height: 0; border-radius: 0; border-top: 2px dashed; vertical-align: 3px; }
 
 /* ---------- graph ---------- */
-.graph-wrap { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: 480px; overflow: hidden; }
-.graph-toolbar {
-  position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; z-index: 2;
-}
+.graph-wrap { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: 480px; overflow: hidden; display: flex; flex-direction: column; }
+.graph-canvas { position: relative; flex: 1; min-height: 0; }
+.graph-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px; border-bottom: 1px solid var(--line); }
+.graph-toolbar .spacer { flex: 1; }
+.graph-toolbar select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; font-size: 12.5px; background: var(--panel); max-width: 190px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
 .seg button { border: 0; background: none; padding: 5px 11px; cursor: pointer; font-size: 12.5px; }
 .seg button.active { background: var(--ink); color: #fff; }
-.graph-toolbar input[type=search] { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; width: 180px; background: var(--panel); }
-.graph-toolbar label { font-size: 12.5px; color: var(--muted); background: var(--panel); padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); }
+.graph-toolbar input[type=search] { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 12.5px; width: 140px; background: var(--panel); }
+.graph-toolbar label { white-space: nowrap; font-size: 12.5px; color: var(--muted); background: var(--panel); padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); }
 svg#graph { width: 100%; height: 100%; display: block; cursor: grab; position: absolute; inset: 0; }
 svg#graph.dragging { cursor: grabbing; }
 svg#graph text { font: 11px var(--sans); fill: var(--ink); pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
@@ -127,7 +128,27 @@ svg#graph .node.hit circle { stroke: var(--ink); stroke-width: 2.5px; }
 svg#graph .edge { fill: none; }
 svg#graph .edge.causal { stroke: var(--cause); stroke-opacity: .55; }
 svg#graph .edge.tax { stroke: var(--fibo); stroke-dasharray: 4 3; stroke-opacity: .7; }
+svg#graph text.crowded { display: none; }
+svg#graph .node:hover text { display: block; }
+svg#graph .node.gain circle { stroke: #f59e0b; stroke-width: 3px; }
+svg#graph .edge.causal.shared { stroke: #a8a6a0; }
+svg#graph .edge.causal.path { stroke: var(--ink); stroke-opacity: 1; stroke-width: 3px; }
+svg#graph .edge.causal.low { stroke-dasharray: 5 4; stroke-opacity: .4; }
+svg#graph text.score { font: 600 9.5px var(--mono); fill: #4b4d55; }
+svg#graph text.score.low { fill: #b91c1c; }
+.graph-toolbar [hidden] { display: none; }
+.graph-toolbar input[type=range] { width: 90px; vertical-align: middle; }
+.graph-toolbar output { font: 12px var(--mono); }
+.app.wide { grid-template-columns: 1fr; }
+.app.wide aside { display: none; }
 .node-panel { overflow: auto; }
+.pathform { display: grid; gap: 6px; margin: 6px 0 8px; }
+.pathform input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 12.5px; }
+.chain { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 9px; margin-top: 6px; cursor: pointer; font-size: 12.5px; }
+.chain:hover { background: var(--soft); }
+.chain.active { border-color: var(--ink); }
+.chain + .ev { margin-left: 4px; }
+.link { border: 0; background: none; padding: 0; cursor: pointer; color: var(--investo); font-size: 12.5px; text-align: left; }
 .node-panel .types { margin: 6px 0 10px; display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ---------- pills & lists ---------- */

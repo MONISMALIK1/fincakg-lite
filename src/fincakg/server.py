@@ -14,6 +14,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .checker import LinkChecker, evaluate_checker
 from .evaluate import compare_bonding, evaluate, evaluate_edges, load_gold, paired_bootstrap
 from .graph import CausalKG
 from .pipeline import Pipeline, Resources, read_documents
@@ -25,7 +26,8 @@ MAX_DOCS = 50
 CONTENT_TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 
 
-def graph_payload(kg: CausalKG) -> dict:
+def graph_payload(kg: CausalKG, links: dict[tuple[str, str], dict] | None = None) -> dict:
+    links = links or {}
     degree: dict[str, int] = {}
     for c, e in kg.causal:
         degree[c] = degree.get(c, 0) + 1
@@ -42,7 +44,8 @@ def graph_payload(kg: CausalKG) -> dict:
         "nodes": nodes,
         "edges": [
             {"source": c, "target": e, "weight": w, "docs": len(kg.edge_docs.get((c, e), ())),
-             "evidence": kg.evidence.get((c, e), [])}
+             "evidence": kg.evidence.get((c, e), []),
+             **({"score": links[c, e]["score"], "why": links[c, e]["why"]} if (c, e) in links else {})}
             for (c, e), w in sorted(kg.causal.items())
         ],
         "taxonomy": [
@@ -63,6 +66,9 @@ class App:
         self._lock = threading.Lock()
         self._cache: tuple[str, tuple] | None = None
         self._eval: dict | None = None
+        # The link checker learns from the labelled edges; without them there are no scores.
+        gold = data_dir / "gold_edges.jsonl"
+        self.checker = LinkChecker(load_gold(gold), self.resources) if gold.is_file() else None
 
     def sample(self) -> dict[str, str]:
         return read_documents(self.data_dir / "sample_reports")
@@ -78,12 +84,21 @@ class App:
 
     def build_payload(self, docs: dict[str, str], bonding: str = "cartesian") -> dict:
         plain, onto, log = self.build(docs, bonding)
+        trace = log.trace
+        best: dict[tuple[str, str], dict] = {}
+        if self.checker:
+            trace = [{**t, "links": self.checker.score(t["sentence"], t["pairs_onto"])} if t.get("pairs_onto") else t
+                     for t in trace]
+            for link in (x for t in trace for x in t.get("links", ())):
+                key = (link["cause"], link["effect"])  # a link is as good as its best supporting sentence
+                if key not in best or link["score"] > best[key]["score"]:
+                    best[key] = link
         return {
             "bonding": bonding,
             "log": {k: v for k, v in vars(log).items() if k not in {"spans", "trace", "mentions"}},
-            "trace": log.trace,
-            "plain": graph_payload(plain),
-            "onto": graph_payload(onto),
+            "trace": trace,
+            "plain": graph_payload(plain, best),
+            "onto": graph_payload(onto, best),
         }
 
     def explore(self, docs: dict[str, str], anchor: str, graph: str, depth: int, bonding: str = "cartesian") -> dict:
@@ -132,6 +147,7 @@ class App:
                     {"label": "FinCaKG-Onto vs FinCaKG, Cartesian (paper), all sentences",
                      **paired_bootstrap(gold, a, a, "onto", graph_a="plain")},
                 ],
+                "checker": evaluate_checker(gold, self.resources),
                 "examples": {
                     "cartesian": evaluate_edges(gold, a)["examples"],
                     "clause": evaluate_edges(gold, b)["examples"],

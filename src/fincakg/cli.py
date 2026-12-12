@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from .checker import evaluate_checker
 from .evaluate import compare_bonding, evaluate, load_gold, paired_bootstrap
 from .graph import CausalKG
 from .pipeline import Pipeline, Resources, read_documents
@@ -120,6 +121,17 @@ def cmd_eval(args) -> None:
         r = paired_bootstrap(gold, pa, pb, graph, graph_a=graph_a)
         print(f"  {label}  dF1={r['delta_f1']:+.3f}  CI95=[{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}]"
               f"  p={r['p_value']:.4f}  (n={r['sentences']})")
+
+    c = evaluate_checker(edges, res)
+    print(f"\nLink checker (logistic regression, leave-one-sentence-out, FinCaKG-Onto, {c['candidates']} candidate links):")
+    print(f"  {'bonding':<10}{'checker':<16}{'P':>8}{'R':>8}{'F1':>8}   tp  fp  fn")
+    names = {"none": "none", "text": "text only", "full": "text + ontology"}
+    for r in c["rows"]:
+        print(f"  {r['bonding']:<10}{names[r['checker']]:<16}{r['precision']:>8.2%}{r['recall']:>8.2%}{r['f1']:>8.2%}"
+              f"  {r['tp']:>3} {r['fp']:>3} {r['fn']:>3}")
+    print(f"  AUC  text only {c['auc']['text']:.3f}   text + ontology {c['auc']['full']:.3f}")
+    for r in c["bootstrap"]:
+        print(f"  {r['label']:<50} dF1={r['delta_f1']:+.3f}  CI95=[{r['ci95'][0]:+.3f}, {r['ci95'][1]:+.3f}]  p={r['p_value']:.4f}")
 
 
 def cmd_ui(args) -> None:

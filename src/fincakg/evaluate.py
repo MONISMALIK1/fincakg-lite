@@ -6,6 +6,7 @@ cause/effect span identification (Figure 2)."""
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -161,10 +162,13 @@ def paired_bootstrap(gold: list[dict], pipe_a, pipe_b, graph: str = "onto",
     e.g. FinCaKG vs FinCaKG-Onto from one pipeline). Returns the observed F1 difference (B - A),
     a 95% percentile interval, and p = share of resamples where B <= A.
     """
-    import random
-
     a, b = _counts(pipe_a, gold, graph_a or graph), _counts(pipe_b, gold, graph)
-    rng, k = random.Random(seed), len(gold)
+    return {**bootstrap_counts(a, b, n, seed), "resamples": n}
+
+
+def bootstrap_counts(a: list[tuple[int, int, int]], b: list[tuple[int, int, int]], n: int = 2000, seed: int = 0) -> dict:
+    """Paired bootstrap on per-sentence (tp, fp, fn) counts; differences are b - a."""
+    rng, k = random.Random(seed), len(a)
     diffs = []
     for _ in range(n):
         ids = [rng.randrange(k) for _ in range(k)]
@@ -175,5 +179,4 @@ def paired_bootstrap(gold: list[dict], pipe_a, pipe_b, graph: str = "onto",
         "ci95": (diffs[int(0.025 * n)], diffs[int(0.975 * n) - 1]),
         "p_value": sum(d <= 0 for d in diffs) / n,
         "sentences": k,
-        "resamples": n,
     }
